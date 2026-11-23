@@ -1,0 +1,17 @@
+# VS Code settings directory
+.vscode/
+
+# MacOS config file
+.DS_Store
+
+# macOS debug symbols
+*.dSYM/
+
+# C object files
+*.o
+
+# PDF files
+*.pdf
+
+# Compiled executable
+cloudIST
