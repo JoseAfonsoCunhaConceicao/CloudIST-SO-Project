@@ -129,16 +129,25 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     return 0;
 }
 
-
+/**
+ * Terminates the active session with the CloudIST server.
+ *
+ * Sends a DISCONNECT request (OP_CODE = 2) over the request FIFO (no reply
+ * is expected), closes both session file descriptors, and unlinks the client FIFOs.
+ *
+ * @return 0 on success, 1 if writing, closing, or unlinking fails.
+ */
 int cloudIst_disconnect(void){
-    //TODO close pipes
+
     char op_code = DISCONNECT;
+    // Notify the server of disconnection (no response is expected)
     if (write(req_fd, &op_code, sizeof(char)) == -1) {
         close(req_fd);
         close(resp_fd);
         return 1;
     }
     
+    // Close session file descriptors and reset them to invalid (-1)
     if (close(req_fd) == -1 || close(resp_fd) == -1) {
         return 1;
     }
@@ -146,6 +155,7 @@ int cloudIst_disconnect(void){
     req_fd = -1;
     resp_fd = -1;
 
+    // Remove client FIFO files from the filesystem
     if (unlink(req_pipe) == -1 || unlink(resp_pipe) == -1) {
         return 1;
     }
@@ -153,11 +163,41 @@ int cloudIst_disconnect(void){
     return 0;
 }
 
+/**
+ * Sends a DEFINE request (OP_CODE = 3) to register a new VM type on the server.
+ *
+ * Serializes the VMType fields into a contiguous byte buffer, writes it to the
+ * request FIFO, and waits for a 1-byte result code on the response FIFO.
+ *
+ * @param vm_type Struct containing the VM type ID, paths, and resource requirements.
+ * @return 0 on success, 1 on communication error or if the server rejects the definition.
+ */
 int cloudIst_define(VMType vm_type) {
-    (void) vm_type;
-    //TODO: send define command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
-    return 0;
+
+    // Serialize DEFINE message into a contiguous byte buffer to avoid struct padding
+    // Pack string fields with null-termination guaranteed
+    char msg[1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
+    memset(msg, 0, sizeof(msg));
+    msg[0] = DEFINE;
+    strncpy(msg + 1, vm_type.id, MAX_STRING_SIZE - 1);
+    strncpy(msg + 1 + MAX_STRING_SIZE, vm_type.input_folder, MAX_PATH_SIZE - 1);
+    strncpy(msg + 1 + MAX_STRING_SIZE + MAX_PATH_SIZE, vm_type.exec_path, MAX_PATH_SIZE - 1);
+    memcpy(msg + 1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE, &vm_type.required.ram, sizeof(size_t));
+    memcpy(msg + 1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + sizeof(size_t), &vm_type.required.disk, sizeof(size_t));
+    memcpy(msg + 1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t), &vm_type.required.cpu, sizeof(double));
+
+    // Send serialized DEFINE request to the server
+    if (write(req_fd, msg, sizeof(msg)) == -1) {
+        return 1;
+    }
+
+    // Wait for 1-byte operation status (0 = success)
+    char result;
+    if (read(resp_fd, &result, sizeof(char)) == -1) {
+        return 1;
+    }
+
+    return result == 0 ? 0 : 1;
 }
 
 int cloudIst_reserve(Reservation reservation) {
