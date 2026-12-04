@@ -132,7 +132,24 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
 int cloudIst_disconnect(void){
     //TODO close pipes
-    printf("Implement me pls\n");
+    char op_code = DISCONNECT;
+    if (write(req_fd, &op_code, sizeof(char)) == -1) {
+        close(req_fd);
+        close(resp_fd);
+        return 1;
+    }
+    
+    if (close(req_fd) == -1 || close(resp_fd) == -1) {
+        return 1;
+    }
+    
+    req_fd = -1;
+    resp_fd = -1;
+
+    if (unlink(req_pipe) == -1 || unlink(resp_pipe) == -1) {
+        return 1;
+    }
+
     return 0;
 }
 
