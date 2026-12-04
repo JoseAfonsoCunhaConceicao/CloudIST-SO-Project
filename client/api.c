@@ -10,6 +10,11 @@
 #include "api.h"
 #include "parser.h"
 
+static int req_fd = -1;
+static int resp_fd = -1;
+static char req_pipe[MAX_STRING_SIZE] = {0};
+static char resp_pipe[MAX_STRING_SIZE] = {0};
+
 
 void pretty_print_cloud_specs(size_t num_servers, size_t ram, size_t disk, double cpus) {
     printf("╔══════════════════════════════════════════╗\n");
@@ -42,19 +47,82 @@ void print_vm(char * vm_id, char * vm_type_id, size_t server_id, char vm_state) 
                 convert_vm_state_to_string((VMState) vm_state));
 }
 
+/**
+ * Establishes a session with the CloudIST server via named pipes (FIFOs).
+ *
+ * 1. Creates the client's request and response FIFOs (unlinking any stale ones).
+ * 2. Sends a CONNECT request (OP_CODE = 1) to the server's registration FIFO
+ *    containing both client FIFO paths (40 bytes each) and the client_id.
+ * 3. Opens the session FIFOs (response for reading, request for writing) and
+ *    reads the server's reply with the DataCenter specifications.
+ *
+ * @return 0 on success, 1 on error or if the server rejects the connection.
+ */
 int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char const* server_pipe_path, unsigned int client_id) {
+
+    unlink(req_pipe_path);
+    if (mkfifo(req_pipe_path, 0666) == -1) {
+        return 1;
+    }
+    strncpy(req_pipe, req_pipe_path, 39);
+
+    unlink(resp_pipe_path);
+    if (mkfifo(resp_pipe_path, 0666) == -1) {
+        return 1;
+    }
+    strncpy(resp_pipe, resp_pipe_path, 39);
+
+    int server_fd;
+    if ((server_fd = open(server_pipe_path, O_WRONLY)) == -1) {
+        return 1;
+    }
+
+    // Serialize CONNECT message into a contiguous byte buffer to avoid struct padding
+    char msg[1 + 40 + 40 + sizeof(unsigned int)];
+    memset(msg, 0, sizeof(msg)); // Fills the whole vector with '\0'
+    msg[0] = CONNECT;
+    strncpy(msg + 1, req_pipe_path, 39);
+    strncpy(msg + 41, resp_pipe_path, 39);
+    memcpy(msg + 81, &client_id, sizeof(unsigned int));
+
+    if (write(server_fd, msg, sizeof(msg)) == -1) {
+        close(server_fd);
+        return 1;
+    }
     
-    (void) req_pipe_path;
-    (void) resp_pipe_path;
-    (void) server_pipe_path;
-    (void) client_id;
+    close(server_fd);
 
-    //TODO: create pipes and connect to the server through the server_pipe_path
-    printf("Connect: Implement me pls\n");
+    // Open response pipe first (O_RDONLY) then request pipe (O_WRONLY) to match server order
+    if ((resp_fd = open(resp_pipe_path, O_RDONLY)) == -1) {
+        return 1;
+    }
+    if ((req_fd = open (req_pipe_path, O_WRONLY)) == -1) {
+        close(resp_fd);
+        return 1;
+    }
 
-    // TODO: These values should be initialized with data received from the server
-    size_t num_servers = 0, ram = 0, disk = 0;
-    double cpus = 0.0;
+    char resp[1 + 3 * sizeof(size_t) + sizeof(double)];
+    if (read(resp_fd, resp, sizeof(resp)) == -1) {
+        close(resp_fd);
+        close(req_fd);
+        return 1;
+    }
+
+    // Deserialize server specifications from the response buffer
+    char result = resp[0];
+    if (result != 0) {
+        close(resp_fd);
+        close(req_fd);
+        return 1;
+    }
+    
+    size_t num_servers, ram, disk;
+    memcpy(&num_servers, resp + 1, sizeof(size_t));
+    memcpy(&ram, resp + 1 + sizeof(size_t), sizeof(size_t));
+    memcpy(&disk, resp + 1 + 2 * sizeof(size_t), sizeof(size_t));
+    
+    double cpus;
+    memcpy(&cpus, resp + 1 + 3 * sizeof(size_t), sizeof(double));
 
     //Print server's specifications to stdout
     pretty_print_cloud_specs(num_servers, ram, disk, cpus);
