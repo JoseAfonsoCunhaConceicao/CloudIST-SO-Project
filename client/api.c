@@ -174,9 +174,10 @@ int cloudIst_disconnect(void){
  */
 int cloudIst_define(VMType vm_type) {
 
+    char msg[1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
+
     // Serialize DEFINE message into a contiguous byte buffer to avoid struct padding
     // Pack string fields with null-termination guaranteed
-    char msg[1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
     memset(msg, 0, sizeof(msg));
     msg[0] = DEFINE;
     strncpy(msg + 1, vm_type.id, MAX_STRING_SIZE - 1);
@@ -250,11 +251,37 @@ int cloudIst_reserve(Reservation reservation) {
     return result == 0 ? 0 : 1;
 }
 
+/**
+ * Sends an EXE/RUN request (OP_CODE = 5) to start a reserved set of VMs.
+ *
+ * Serializes the reservation ID into a fixed-size buffer, writes it to the
+ * request FIFO, and waits for a 1-byte result code on the response FIFO.
+ *
+ * @param reservation_id String identifying the reservation to run.
+ * @return 0 on success, 1 on communication error or if the server rejects the request.
+ */
 int cloudIst_run(char *reservation_id) {
-    (void) reservation_id;
     //TODO: send run/arranca command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
-    return 0;
+    char msg[1 + MAX_STRING_SIZE];
+
+    // Serialize EXE request (OP_CODE + 40-byte reservation ID)
+    memset(msg, 0, sizeof(msg));
+
+    msg[0] = EXE;
+    strncpy(msg + 1, reservation_id, MAX_STRING_SIZE - 1);
+
+    // Send serialized EXE request to the server
+    if (write(req_fd, msg, sizeof(msg)) == -1) {
+        return 1;
+    }
+
+    // Wait for 1-byte operation status (0 = success)
+    char result;
+    if (read(resp_fd, &result, sizeof(char)) == -1) {
+        return 1;
+    }
+
+    return result == 0 ? 0 : 1;
 }
 
 int cloudIst_list_vms() {
