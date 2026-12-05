@@ -82,8 +82,8 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     memset(msg, 0, sizeof(msg)); // Fills the whole vector with '\0'
     msg[0] = CONNECT;
     strncpy(msg + 1, req_pipe_path, 39);
-    strncpy(msg + 41, resp_pipe_path, 39);
-    memcpy(msg + 81, &client_id, sizeof(unsigned int));
+    strncpy(msg + 1 + MAX_STRING_SIZE, resp_pipe_path, 39);
+    memcpy(msg + 1 + 2 + MAX_STRING_SIZE, &client_id, sizeof(unsigned int));
 
     if (write(server_fd, msg, sizeof(msg)) == -1) {
         close(server_fd);
@@ -200,11 +200,54 @@ int cloudIst_define(VMType vm_type) {
     return result == 0 ? 0 : 1;
 }
 
+/**
+ * Sends a RESERVE request (OP_CODE = 4) to create a VM reservation on the server.
+ *
+ * Validates the item count, serializes the reservation header and all items
+ * sequentially into a byte buffer, writes it to the request FIFO, and waits
+ * for a 1-byte result code on the response FIFO.
+ *
+ * @param reservation Struct containing the reservation ID and requested VM items.
+ * @return 0 on success, 1 on invalid item count, communication error, or server rejection.
+ */
 int cloudIst_reserve(Reservation reservation) {
-    (void) reservation;
-    //TODO: send reserve command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
-    return 0;
+
+    if (reservation.items_count > MAX_RESERVATIONS_ITEMS) {
+        return 1;
+    }
+    
+    char msg[1 + MAX_STRING_SIZE + sizeof(size_t) + reservation.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
+
+    // Serialize RESERVE header (OP_CODE, reservation ID, items_count)
+    memset(msg, 0, sizeof(msg));
+    msg[0] = RESERVE;
+
+    strncpy(msg + 1, reservation.id, MAX_STRING_SIZE);
+    memcpy(msg + 1 + MAX_STRING_SIZE, &reservation.items_count, sizeof(size_t));
+
+    // Serialize each reservation item using a running byte offset
+    size_t off_set = 1 + MAX_STRING_SIZE + sizeof(size_t);
+    for (size_t i = 0; i < reservation.items_count; i++) {
+        memcpy(msg + off_set, reservation.items[i].vm_type_id, MAX_STRING_SIZE - 1);
+        off_set += MAX_STRING_SIZE;
+        memcpy(msg + off_set, &reservation.items[i].amount, sizeof(size_t));
+        off_set += sizeof(size_t);
+        memcpy(msg + off_set, &reservation.items[i].server_id, sizeof(size_t));
+        off_set += sizeof(size_t);
+    }
+
+    // Send serialized RESERVE request to the server
+    if (write(req_fd, msg, sizeof(msg)) == -1) {
+        return 1;
+    }
+
+    // Wait for 1-byte operation status (0 = success)
+    char result;
+    if (read(resp_fd, &result, sizeof(char)) == -1) {
+        return 1;
+    }
+
+    return result == 0 ? 0 : 1;
 }
 
 int cloudIst_run(char *reservation_id) {
