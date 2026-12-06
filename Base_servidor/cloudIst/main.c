@@ -54,6 +54,69 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
     return 0;
 }
 
+/**
+ * Handles a RESERVE request (OP_CODE = 4) from a connected client.
+ *
+ * Reads the reservation header (ID and item count), then reads each
+ * reservation item from the request FIFO, submits the reservation to the
+ * DataCenter, and sends a 1-byte status code back on the response FIFO.
+ *
+ * @param dc Pointer to the DataCenter.
+ * @param req_fd File descriptor of the client's request FIFO.
+ * @param resp_fd File descriptor of the client's response FIFO.
+ * @return 0 on communication success, 1 on read/write error or invalid item count.
+ */
+int handle_reserve(DataCenter* dc, int req_fd, int resp_fd) {
+    char msg[MAX_STRING_SIZE + sizeof(size_t)];
+    memset(msg, 0, sizeof(msg));
+
+    // Read reservation header (reservation ID + items_count)
+    if (read(req_fd, msg, sizeof(msg)) == -1) {
+        perror("read");
+        return 1;
+    }
+
+    Reservation res_req;
+    memset(&res_req, 0, sizeof(res_req));
+
+    strncpy(res_req.id, msg, MAX_STRING_SIZE);
+    memcpy(&res_req.items_count, msg + MAX_STRING_SIZE, sizeof(size_t));
+
+    if (res_req.items_count > MAX_RESERVATIONS_ITEMS) {
+        return 1;
+    }
+
+    // Read all reservation items payload
+    char items_req[res_req.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
+    if (read(req_fd, items_req, sizeof(items_req)) == -1) {
+        perror("read");
+        return 1;
+    }
+
+    // Deserialize each reservation item using a running byte offset
+    size_t off_set = 0;
+    for (size_t i = 0; i < res_req.items_count; i++) {
+        strncpy(res_req.items[i].vm_type_id, items_req + off_set, MAX_STRING_SIZE);
+        off_set += MAX_STRING_SIZE;
+        memcpy(&res_req.items[i].amount, items_req + off_set, sizeof(size_t));
+        off_set += sizeof(size_t);
+        memcpy(&res_req.items[i].server_id, items_req + off_set, sizeof(size_t));
+        off_set += sizeof(size_t);
+    }
+
+    // Submit reservation to DataCenter and send 1-byte status reply
+    int res = datacenter_reserve(dc, &res_req);
+
+    char result = (res == 0) ? 0 : 1;
+
+    if (write(resp_fd, &result, sizeof(char)) == -1) {
+        perror("write");
+        return 1;
+    }
+
+    return 0;
+}
+
 int main(int argc, char **argv){
     DataCenter dc;
     if(datacenter_init(&dc)) {
@@ -194,7 +257,14 @@ int main(int argc, char **argv){
                         close (req_fd);
                         result = 1;
                         goto cleanup;
-                    };
+                    }
+                } else if (op_code == RESERVE) {
+                    if (handle_reserve(&dc, req_fd, resp_fd) == 1) {
+                        close(resp_fd);
+                        close(req_fd);
+                        result = 1;
+                        goto cleanup;
+                    }
                 }
 
                 // TODO: Implement other op_codes
