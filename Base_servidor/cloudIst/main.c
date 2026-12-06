@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <signal.h>
 
 #include "parser.h"
 #include "datacenter.h"
@@ -154,7 +155,84 @@ int handle_exe(DataCenter* dc, int req_fd, int resp_fd) {
     return 0;
 }
 
+
+/**
+ * Handles a LIST request (OP_CODE = 6) from a connected client.
+ *
+ * Locks the DataCenter, counts all allocated VMs across all servers, sends
+ * the header (status 0 + num_vms), and then serializes and sends each VM's
+ * metadata to the client's response FIFO.
+ *
+ * @param dc Pointer to the DataCenter.
+ * @param resp_fd File descriptor of the client's response FIFO.
+ * @return 0 on communication success, 1 on write error.
+ */
+int handle_list(DataCenter* dc, int resp_fd) {
+
+    pthread_mutex_lock(&dc->lock);
+
+    size_t num_servers = dc->num_servers;
+
+    // Count total allocated VMs across all servers
+    size_t num_vms = 0;
+    for (size_t idx = 0; idx < num_servers; idx++) {
+        num_vms += dc->servers[idx].num_hosted_vms;
+    }
+
+    char msg[1 + sizeof(size_t)];
+    memset(msg, 0, sizeof(msg));
+
+    msg[0] = 0;
+    memcpy(msg + 1, &num_vms, sizeof(size_t));
+
+    // Send response header (0 = success, total VM count)
+    if (write(resp_fd, msg, sizeof(msg)) == -1) {
+        perror("write");
+        pthread_mutex_unlock(&dc->lock);
+        return 1;
+    }
+
+    if (num_vms == 0) {
+        pthread_mutex_unlock(&dc->lock);
+        return 0;
+    }
+
+    char vms_info[num_vms * (MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + 1)];
+
+    // Serialize all VM entries into a contiguous buffer
+    size_t off_set = 0;
+    for (size_t idx = 0; idx < num_servers; idx++) {
+        size_t num_server_vms = dc->servers[idx].num_hosted_vms;
+        for (size_t server_idx = 0; server_idx < num_server_vms; server_idx++) {
+            VM* vm = dc->servers[idx].hosted_vms[server_idx];
+
+            strncpy(vms_info + off_set, vm->id, MAX_VM_ID_STRING);
+            off_set += MAX_VM_ID_STRING;
+            strncpy(vms_info + off_set, vm->type->id, MAX_STRING_SIZE);
+            off_set += MAX_STRING_SIZE;
+            memcpy(vms_info + off_set, &vm->client_id, sizeof(int));
+            off_set += sizeof(int);
+            memcpy(vms_info + off_set, &dc->servers[idx].id, sizeof(size_t));
+            off_set += sizeof(size_t);
+            vms_info[off_set++] = vm->state;
+        }
+    }
+
+    if (write(resp_fd, vms_info, sizeof(vms_info)) == -1) {
+        perror("write");
+        pthread_mutex_unlock(&dc->lock);
+        return 1;
+    }
+
+    pthread_mutex_unlock(&dc->lock);
+
+    return 0;
+}
+
 int main(int argc, char **argv){
+    // Ignore SIGPIPE so abrupt client disconnects return EPIPE instead of crashing the server
+    signal(SIGPIPE, SIG_IGN);
+
     DataCenter dc;
     if(datacenter_init(&dc)) {
        return 1;
@@ -309,9 +387,19 @@ int main(int argc, char **argv){
                         result = 1;
                         goto cleanup;
                     }
+                } else if (op_code == LIST) {
+                    if (handle_list(&dc, resp_fd) == 1) {
+                        close(resp_fd);
+                        close(req_fd);
+                        result = 1;
+                        goto cleanup;
+                    }
+                } else {
+                    close(resp_fd);
+                    close(req_fd);
+                    result = 1;
+                    goto cleanup;
                 }
-
-                // TODO: Implement other op_codes
 
             }
 
