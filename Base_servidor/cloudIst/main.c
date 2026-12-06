@@ -9,6 +9,51 @@
 #include "../common/constants.h"
 #include "../common/filesystem.h"
 
+/**
+ * Handles a DEFINE request (OP_CODE = 3) from a connected client.
+ *
+ * Reads the serialized VMType payload from the request FIFO, registers the
+ * new VM type in the DataCenter, and writes a 1-byte status code back to
+ * the client's response FIFO.
+ *
+ * @param dc Pointer to the DataCenter.
+ * @param req_fd File descriptor of the client's request FIFO.
+ * @param resp_fd File descriptor of the client's response FIFO.
+ * @return 0 on communication success, 1 on read/write error.
+ */
+int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
+    char msg[MAX_STRING_SIZE + 2 * (MAX_PATH_SIZE + sizeof(size_t)) + sizeof(double)];
+
+    // Read serialized VMType payload (excluding OP_CODE)
+    if (read(req_fd, msg, sizeof(msg)) == -1) {
+        perror("read");
+        return 1;
+    }
+
+    // Deserialize VMType fields into struct
+    VMType vm_type;
+    memset(&vm_type, 0, sizeof(vm_type));
+
+    strncpy(vm_type.id, msg, MAX_STRING_SIZE);
+    strncpy(vm_type.input_folder, msg + MAX_STRING_SIZE, MAX_PATH_SIZE);
+    strncpy(vm_type.exec_path, msg + MAX_STRING_SIZE + MAX_PATH_SIZE, MAX_PATH_SIZE);
+    memcpy(&vm_type.required.ram, msg + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE, sizeof(size_t));
+    memcpy(&vm_type.required.disk, msg + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + sizeof(size_t), sizeof(size_t));
+    memcpy(&vm_type.required.cpu, msg + MAX_STRING_SIZE + 2 * (MAX_PATH_SIZE + sizeof(size_t)), sizeof(double));
+
+    // Register VM type in DataCenter and send 1-byte status reply
+    int res = datacenter_define_VM(dc, &vm_type);
+
+    char result = (res == 0) ? 0 : 1;
+
+    if (write(resp_fd, &result, sizeof(char)) == -1) {
+        perror("write");
+        return 1;
+    }
+
+    return 0;
+}
+
 int main(int argc, char **argv){
     DataCenter dc;
     if(datacenter_init(&dc)) {
@@ -37,6 +82,7 @@ int main(int argc, char **argv){
             parse_size_t_arg(argv[6], &max_clients) != 0 ||
             num_cores == 0 || max_clients == 0) {
         fprintf(stderr, "Invalid command line arguments.\n");
+        result = 1;
         goto cleanup;
     }
 
@@ -45,6 +91,7 @@ int main(int argc, char **argv){
     unlink(register_fifo_path);
     if (mkfifo(register_fifo_path, 0666) == -1) {
         perror("mkfifo");
+        result = 1;
         goto cleanup;
     }
 
@@ -63,6 +110,7 @@ int main(int argc, char **argv){
     int reg_fd = -1;
     if ((reg_fd = open(register_fifo_path, O_RDONLY)) == -1) {
         perror("open");
+        result = 1;
         goto cleanup;
     }
 
@@ -71,6 +119,7 @@ int main(int argc, char **argv){
         ssize_t read_bytes;
         if ((read_bytes = read(reg_fd, msg, sizeof(msg))) == -1) {
             perror("read");
+            result = 1;
             goto cleanup;
         }
 
@@ -78,11 +127,13 @@ int main(int argc, char **argv){
         if (read_bytes == 0) {
             if (close(reg_fd) == -1) {
                 perror("close");
+                result = 1;
                 goto cleanup;
             }
 
             if ((reg_fd = open(register_fifo_path, O_RDONLY)) == -1) {
                 perror("open");
+                result = 1;
                 goto cleanup;
             }
 
@@ -102,6 +153,7 @@ int main(int argc, char **argv){
             int resp_fd = -1;
             if ((resp_fd = open(resp_pipe, O_WRONLY)) == -1) {
                 perror("open");
+                result = 1;
                 goto cleanup;
             }
 
@@ -109,6 +161,7 @@ int main(int argc, char **argv){
             if ((req_fd = open(req_pipe, O_RDONLY)) == -1) {
                 close(resp_fd);
                 perror("open");
+                result = 1;
                 goto cleanup;
             }
 
@@ -126,6 +179,7 @@ int main(int argc, char **argv){
                 close(resp_fd);
                 close(req_fd);
                 perror("write");
+                result = 1;
                 goto cleanup;
             }
 
@@ -134,6 +188,13 @@ int main(int argc, char **argv){
             while ((read_bytes = read(req_fd, &op_code, sizeof(char))) > 0) {
                 if (op_code == DISCONNECT) {
                     break;
+                } else if (op_code == DEFINE) {
+                    if (handle_define(&dc, req_fd, resp_fd) == 1) {
+                        close(resp_fd);
+                        close (req_fd);
+                        result = 1;
+                        goto cleanup;
+                    };
                 }
 
                 // TODO: Implement other op_codes
