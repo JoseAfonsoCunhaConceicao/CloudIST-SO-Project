@@ -59,6 +59,107 @@ int main(int argc, char **argv){
         goto cleanup;
     }
 
+    // Open registration FIFO to listen for incoming client connections
+    int reg_fd = -1;
+    if ((reg_fd = open(register_fifo_path, O_RDONLY)) == -1) {
+        perror("open");
+        goto cleanup;
+    }
+
+    while (1) {
+        char msg[1 + 2 * MAX_STRING_SIZE + sizeof(unsigned int)];
+        ssize_t read_bytes;
+        if ((read_bytes = read(reg_fd, msg, sizeof(msg))) == -1) {
+            perror("read");
+            goto cleanup;
+        }
+
+        // EOF — Client closed the FIFO after sending CONNECT message, must wait for next client
+        if (read_bytes == 0) {
+            if (close(reg_fd) == -1) {
+                perror("close");
+                goto cleanup;
+            }
+
+            if ((reg_fd = open(register_fifo_path, O_RDONLY)) == -1) {
+                perror("open");
+                goto cleanup;
+            }
+
+            continue;
+        }
+
+        if (msg[0] == CONNECT) {
+            char req_pipe[MAX_STRING_SIZE], resp_pipe[MAX_STRING_SIZE];
+            unsigned int client_id;
+
+            // Extract client FIFO paths and client_id from CONNECT request
+            memcpy(req_pipe, msg + 1, MAX_STRING_SIZE);
+            memcpy(resp_pipe, msg + 1 + MAX_STRING_SIZE, MAX_STRING_SIZE);
+            memcpy(&client_id, msg + 1 + 2 * MAX_STRING_SIZE, sizeof(unsigned int));
+
+            // Open response pipe first (O_WRONLY) then request pipe (O_RDONLY) to avoid deadlock
+            int resp_fd = -1;
+            if ((resp_fd = open(resp_pipe, O_WRONLY)) == -1) {
+                perror("open");
+                goto cleanup;
+            }
+
+            int req_fd = -1;
+            if ((req_fd = open(req_pipe, O_RDONLY)) == -1) {
+                close(resp_fd);
+                perror("open");
+                goto cleanup;
+            }
+
+            // Send DataCenter specifications back to the client
+            char resp[1 + 3 * sizeof(size_t) + sizeof(double)];
+            memset(resp, 0, sizeof(resp));
+
+            resp[0] = 0;
+            memcpy(resp + 1, &servers, sizeof(size_t));
+            memcpy(resp + 1 + sizeof(size_t), &ram, sizeof(size_t));
+            memcpy(resp + 1 + 2 * sizeof(size_t), &disk, sizeof(size_t));
+            memcpy(resp + 1 + 3 * sizeof(size_t), &cpu, sizeof(double));
+
+            if (write(resp_fd, resp, sizeof(resp)) == -1) {
+                close(resp_fd);
+                close(req_fd);
+                perror("write");
+                goto cleanup;
+            }
+
+            // Session loop: process client commands until DISCONNECT or EOF
+            char op_code;
+            while ((read_bytes = read(req_fd, &op_code, sizeof(char))) > 0) {
+                if (op_code == DISCONNECT) {
+                    break;
+                }
+
+                // TODO: Implement other op_codes
+
+            }
+
+            if (read_bytes == -1) {
+                close(resp_fd);
+                close(req_fd);
+                perror("read");
+                goto cleanup;
+            }
+
+            if (close(resp_fd) == -1) {
+                close(req_fd);
+                perror("close");
+                goto cleanup;
+            }
+            if (close(req_fd) == -1) {
+                perror("close");
+                goto cleanup;
+            }
+        } 
+
+    }
+
     result = 0;
 
 cleanup:

@@ -72,4 +72,15 @@ typedef struct Reservation {
     ReservationState state;                         // State of the reservation.
 } Reservation;
 
+// Opcodes for client-server communication
+typedef enum {
+  CONNECT = 1,
+  DISCONNECT = 2,
+  DEFINE = 3,
+  RESERVE = 4,
+  EXE = 5,
+  LIST = 6,
+  NOOP = 7
+} Opcode;
+
 #endif // COMMON_H
