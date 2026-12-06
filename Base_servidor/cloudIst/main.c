@@ -117,6 +117,43 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd) {
     return 0;
 }
 
+/**
+ * Handles an EXE/RUN request (OP_CODE = 5) from a connected client.
+ *
+ * Reads the reservation ID from the request FIFO, launches the reservation's
+ * VMs in the DataCenter, and sends a 1-byte status code on the response FIFO.
+ *
+ * @param dc Pointer to the DataCenter.
+ * @param req_fd File descriptor of the client's request FIFO.
+ * @param resp_fd File descriptor of the client's response FIFO.
+ * @return 0 on communication success, 1 on read/write error.
+ */
+int handle_exe(DataCenter* dc, int req_fd, int resp_fd) {
+    
+    char reservation_id[MAX_STRING_SIZE];
+    memset(reservation_id, 0, MAX_STRING_SIZE);
+
+    // Read 40-byte reservation ID from request FIFO
+    if (read(req_fd, reservation_id, sizeof(reservation_id)) == -1) {
+        perror("read");
+        return 1;
+    }
+
+    reservation_id[MAX_STRING_SIZE - 1] = "\0";
+
+    // Launch reservation VMs and send 1-byte status reply
+    int res = datacenter_execute(dc, reservation_id);
+
+    char result = (res == 0) ? 0 : 1;
+
+    if (write(resp_fd, &result, sizeof(char)) == -1) {
+        perror("write");
+        return 1;
+    }
+
+    return 0;
+}
+
 int main(int argc, char **argv){
     DataCenter dc;
     if(datacenter_init(&dc)) {
@@ -260,6 +297,13 @@ int main(int argc, char **argv){
                     }
                 } else if (op_code == RESERVE) {
                     if (handle_reserve(&dc, req_fd, resp_fd) == 1) {
+                        close(resp_fd);
+                        close(req_fd);
+                        result = 1;
+                        goto cleanup;
+                    }
+                } else if (op_code == EXE) {
+                    if (handle_exe(&dc, req_fd, resp_fd) == 1) {
                         close(resp_fd);
                         close(req_fd);
                         result = 1;
