@@ -54,10 +54,10 @@ int main(int argc, char **argv){
     .cpu = cpu
     };
 
-    // if(datacenter_run(&dc, servers, &resources, input_path, num_workers, num_cores) != 0){
-    //     fprintf(stderr, "Failed to configure Data Center.\n");
-    //     goto cleanup;
-    // }
+    if (datacenter_setup(&dc, servers, &resources, num_cores) != 0) {
+        fprintf(stderr, "Failed to configure Data Center.\n");
+        goto cleanup;
+    }
 
     result = 0;
 
