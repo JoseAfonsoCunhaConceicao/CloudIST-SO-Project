@@ -284,11 +284,64 @@ int cloudIst_run(char *reservation_id) {
     return result == 0 ? 0 : 1;
 }
 
+/**
+ * Sends a LIST request (OP_CODE = 6) to retrieve all VMs allocated on the server.
+ *
+ * Reads the response header (result + num_vms), then reads each VM entry
+ * sequentially and prints it to stdout using print_vm().
+ *
+ * @return 0 on success, 1 on communication error or server failure.
+ */
 int cloudIst_list_vms() {
-    //TODO: send List command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
+    
+    char msg = LIST;
 
-    //TODO: dont forget to print output to stdout using the format from function print_vm()
+    // Send LIST request (OP_CODE = 6) to the server
+    if (write(req_fd, &msg, sizeof(char)) == -1) {
+        return 1;
+    }
+
+    // Read response header (1-byte result + num_of_vms)
+    char resp[1 + sizeof(size_t)];
+    if (read(resp_fd, resp, sizeof(resp)) == -1) {
+        return 1;
+    }
+
+    if (resp[0] != 0) {
+        return 1;
+    }
+
+    
+    size_t num_of_vms;
+    memcpy(&num_of_vms, resp + 1, sizeof(size_t));
+
+    // Read all VM entries in bulk from the response FIFO
+    char vms_info[num_of_vms * (MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + sizeof(char))];
+    if (read(resp_fd, vms_info, sizeof(vms_info)) == -1) {
+        return -1;
+    }
+
+    char vm_id[MAX_VM_ID_STRING], vm_type_id[MAX_STRING_SIZE], vm_state;
+    int client_id;
+    size_t server_id;
+
+    // Deserialize each VM entry and print it to stdout
+    size_t off_set = 0;
+    for (size_t i = 0; i < num_of_vms; i++) {
+        strncpy(vm_id, vms_info + off_set, MAX_VM_ID_STRING - 1);
+        off_set += MAX_VM_ID_STRING;
+        strncpy(vm_type_id, vms_info + off_set, MAX_STRING_SIZE - 1);
+        off_set += MAX_STRING_SIZE;
+        memcpy(&client_id, vms_info + off_set, sizeof(int));
+        off_set += sizeof(int);
+        memcpy(&server_id, vms_info + off_set, sizeof(size_t));
+        off_set += sizeof(size_t);
+        vm_state = vms_info[off_set];
+        off_set += sizeof(char);
+
+        print_vm(vm_id, vm_type_id, server_id, vm_state);
+    }
+    
     return 0;
 }
 
