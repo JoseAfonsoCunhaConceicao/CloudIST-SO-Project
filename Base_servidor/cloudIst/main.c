@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <pthread.h>
 
 #include "parser.h"
 #include "datacenter.h"
@@ -22,6 +23,8 @@ int main(int argc, char **argv){
     if(datacenter_init(&dc)) {
        return 1;
     }
+
+    pthread_t* workers;
 
     int result = 1;
     if (argc != 8 ) {
@@ -69,6 +72,25 @@ int main(int argc, char **argv){
         goto cleanup;
     }
 
+    // Initialize producer-consumer SessionBuffer for max_clients
+    SessionBuffer buffer;
+    if (buffer_init(&buffer, max_clients) != 0) {
+        result = 1;
+        goto cleanup;
+    }
+
+    WorkerArgs worker_args = { .dc = &dc, .buffer = &buffer };
+
+    // Allocate and spawn max_clients worker threads
+    if (workers = malloc(max_clients * sizeof(pthread_t)) == NULL) {
+        result = 1;
+        goto cleanup;
+    }
+
+    for (size_t client = 0; client < max_clients; client++) {
+        pthread_create(&workers[client], NULL, worker_thread, &worker_args);
+    }
+
     // Open registration FIFO to listen for incoming client connections
     int reg_fd = -1;
     if ((reg_fd = open(register_fifo_path, O_RDONLY)) == -1) {
@@ -104,97 +126,32 @@ int main(int argc, char **argv){
         }
 
         if (msg[0] == CONNECT) {
-            char req_pipe[MAX_STRING_SIZE], resp_pipe[MAX_STRING_SIZE];
-            unsigned int client_id;
+
+            // Enqueue CONNECT request for a worker thread to handle
+
+            SessionRequest req;
 
             // Extract client FIFO paths and client_id from CONNECT request
-            memcpy(req_pipe, msg + 1, MAX_STRING_SIZE);
-            memcpy(resp_pipe, msg + 1 + MAX_STRING_SIZE, MAX_STRING_SIZE);
-            memcpy(&client_id, msg + 1 + 2 * MAX_STRING_SIZE, sizeof(unsigned int));
+            memcpy(req.req_pipe, msg + 1, MAX_STRING_SIZE);
+            memcpy(req.resp_pipe, msg + 1 + MAX_STRING_SIZE, MAX_STRING_SIZE);
+            memcpy(&req.client_id, msg + 1 + 2 * MAX_STRING_SIZE, sizeof(unsigned int));
 
-            // Open response pipe first (O_WRONLY) then request pipe (O_RDONLY) to avoid deadlock
-            int resp_fd = -1;
-            if ((resp_fd = open(resp_pipe, O_WRONLY)) == -1) {
-                perror("open");
-                result = 1;
-                goto cleanup;
-            }
+            buffer_push(&buffer, req);
+        }
 
-            int req_fd = -1;
-            if ((req_fd = open(req_pipe, O_RDONLY)) == -1) {
-                close(resp_fd);
-                perror("open");
-                result = 1;
-                goto cleanup;
-            }
-
-            // Send DataCenter specifications back to the client
-            char resp[1 + 3 * sizeof(size_t) + sizeof(double)];
-            memset(resp, 0, sizeof(resp));
-
-            resp[0] = 0;
-            memcpy(resp + 1, &servers, sizeof(size_t));
-            memcpy(resp + 1 + sizeof(size_t), &ram, sizeof(size_t));
-            memcpy(resp + 1 + 2 * sizeof(size_t), &disk, sizeof(size_t));
-            memcpy(resp + 1 + 3 * sizeof(size_t), &cpu, sizeof(double));
-
-            if (write(resp_fd, resp, sizeof(resp)) == -1) {
-                close(resp_fd);
-                close(req_fd);
-                perror("write");
-                result = 1;
-                goto cleanup;
-            }
-
-            // Session loop: process client commands until DISCONNECT or EOF
-            char op_code;
-            while ((read_bytes = read(req_fd, &op_code, sizeof(char))) > 0) {
-                if (op_code == DISCONNECT) {
-                    break;
-                } else if (op_code == DEFINE) {
-                    if (handle_define(&dc, req_fd, resp_fd) == 1) {
-                        close(resp_fd);
-                        close (req_fd);
-                        result = 1;
-                        goto cleanup;
-                    }
-                } else if (op_code == RESERVE) {
-                    if (handle_reserve(&dc, req_fd, resp_fd) == 1) {
-                        close(resp_fd);
-                        close(req_fd);
-                        result = 1;
-                        goto cleanup;
-                    }
-                } else if (op_code == EXE) {
-                    if (handle_exe(&dc, req_fd, resp_fd) == 1) {
-                        close(resp_fd);
-                        close(req_fd);
-                        result = 1;
-                        goto cleanup;
-                    }
-                } else if (op_code == LIST) {
-                    if (handle_list(&dc, resp_fd) == 1) {
-                        close(resp_fd);
-                        close(req_fd);
-                        result = 1;
-                        goto cleanup;
-                    }
-                } else {
-                    close(resp_fd);
-                    close(req_fd);
-                    result = 1;
-                    goto cleanup;
-                }
-
-            }
-        } 
-
+        result = 0;
     }
 
-    result = 0;
+    cleanup:
+        // Stop the waiter and release Data Center resources on every exit path.
+        datacenter_destroy(&dc);
+    
+        // Release worker array and destroy SessionBuffer
+        free(workers);
 
-cleanup:
-    // Stop the waiter and release Data Center resources on every exit path.
-    datacenter_destroy(&dc);
+        if (buffer_destroy(&buffer) != 0) {
+            result = 1;
+        }
+    
     return result;
 }
