@@ -9,6 +9,7 @@
 #include "datacenter.h"
 #include "../common/constants.h"
 #include "../common/filesystem.h"
+#include "session_buffer.h"
 
 /**
  * Handles a DEFINE request (OP_CODE = 3) from a connected client.
