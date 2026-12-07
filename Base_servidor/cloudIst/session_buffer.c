@@ -67,6 +67,36 @@ void buffer_destroy(SessionBuffer* buffer) {
     return;
 }
 
-int buffer_push(SessionBuffer* buffer, SessionRequest req);
+/**
+ * Pushes a new SessionRequest into the circular buffer (producer).
+ *
+ * Blocks on the not_full condition variable if the buffer is at capacity,
+ * inserts the request at tail, signals not_empty, and releases the mutex.
+ *
+ * @param buffer Pointer to the SessionBuffer.
+ * @param req SessionRequest to enqueue.
+ * @return 0 on success.
+ */
+int buffer_push(SessionBuffer* buffer, SessionRequest req) {
+
+    pthread_mutex_lock(&buffer->lock);
+
+    // Wait until there is space in the buffer (releases lock while sleeping)
+    while(buffer->count == buffer->capacity) {
+        pthread_cond_wait(&buffer->not_full, &buffer->lock);
+    }
+
+    // Enqueue request and advance circular tail index
+    buffer->session_requests[buffer->tail] = req;
+    buffer->tail = (buffer->tail + 1) % buffer->capacity;
+    buffer->count++;
+
+    // Wake up one waiting worker thread
+    pthread_cond_signal(&buffer->not_empty);
+
+    pthread_mutex_unlock(&buffer->lock);
+
+    return 0;
+}
 
 SessionRequest buffer_pop(SessionBuffer* buffer);
