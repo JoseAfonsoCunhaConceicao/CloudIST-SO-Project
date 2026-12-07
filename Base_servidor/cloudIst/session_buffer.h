@@ -22,10 +22,10 @@ typedef struct {
 
 int buffer_init(SessionBuffer* buffer, size_t capacity);
 
-void buffer_destroy(SessionBuffer* buffer);
+int buffer_destroy(SessionBuffer* buffer);
 
 int buffer_push(SessionBuffer* buffer, SessionRequest req);
 
-SessionRequest buffer_pop(SessionBuffer* buffer);
+int buffer_pop(SessionBuffer* buffer, SessionRequest* req);
 
 #endif

@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 
 /**
  * Initializes a circular producer-consumer SessionBuffer.
@@ -19,19 +20,22 @@ int buffer_init(SessionBuffer* buffer, size_t capacity) {
     buffer->count = 0;
     buffer->capacity = capacity;
 
+    int err;
+
     // Allocate circular buffer storage once during initialization
     if ((buffer->session_requests = malloc(capacity * sizeof(SessionRequest))) == NULL) {
+        perror("maloc");
         return 1;
     }
     
     // Initialize mutex and condition variables for producer-consumer sync
-    if (pthread_mutex_init(&buffer->lock, NULL) != 0) {
-        perror("pthread_mutex_init");
+    if ((err = pthread_mutex_init(&buffer->lock, NULL)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
         return 1;
     }
 
-    if (pthread_cond_init(&buffer->not_empty, NULL) != 0 || pthread_cond_init(&buffer->not_full, NULL) != 0) {
-        perror("pthread_cond_init");
+    if ((err = pthread_cond_init(&buffer->not_empty, NULL)) != 0 || (err = pthread_cond_init(&buffer->not_full, NULL)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
         return 1;
     }
     
@@ -47,24 +51,26 @@ int buffer_init(SessionBuffer* buffer, size_t capacity) {
  *
  * @param buffer Pointer to the SessionBuffer to destroy.
  */
-void buffer_destroy(SessionBuffer* buffer) {
+int buffer_destroy(SessionBuffer* buffer) {
+
+    int err;
 
     // Free allocated circular buffer storage
     free(buffer->session_requests);
 
     // Destroy synchronization primitives
-    if (pthread_mutex_destroy(&buffer->lock) != 0) {
+    if ((err = pthread_mutex_destroy(&buffer->lock)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
         pthread_cond_destroy(&buffer->not_empty);
         pthread_cond_destroy(&buffer->not_full);
-        perror("pthread_mutex_destroy");
-        return;
+        return 1;
     }
-    if (pthread_cond_destroy(&buffer->not_empty) != 0 || pthread_cond_destroy(&buffer->not_full) != 0) {
-        perror("pthread_cond_destroy");
-        return;
+    if ((err = pthread_cond_destroy(&buffer->not_empty)) != 0 || (err = pthread_cond_destroy(&buffer->not_full)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
+        return 1;
     }
 
-    return;
+    return 0;
 }
 
 /**
@@ -79,11 +85,20 @@ void buffer_destroy(SessionBuffer* buffer) {
  */
 int buffer_push(SessionBuffer* buffer, SessionRequest req) {
 
-    pthread_mutex_lock(&buffer->lock);
+    int err;
+
+    if ((err = pthread_mutex_lock(&buffer->lock)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
+        return 1;
+    }
 
     // Wait until there is space in the buffer (releases lock while sleeping)
     while(buffer->count == buffer->capacity) {
-        pthread_cond_wait(&buffer->not_full, &buffer->lock);
+        if ((err = pthread_cond_wait(&buffer->not_full, &buffer->lock)) != 0) {
+            fprintf(stderr, "%s\n", strerror(err));
+            pthread_mutex_unlock(&buffer->lock);
+            return 1;
+        }
     }
 
     // Enqueue request and advance circular tail index
@@ -92,9 +107,16 @@ int buffer_push(SessionBuffer* buffer, SessionRequest req) {
     buffer->count++;
 
     // Wake up one waiting worker thread
-    pthread_cond_signal(&buffer->not_empty);
+    if ((err = pthread_cond_signal(&buffer->not_empty)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
+        pthread_mutex_unlock(&buffer->lock);
+        return 1;
+    }
 
-    pthread_mutex_unlock(&buffer->lock);
+    if ((err = pthread_mutex_unlock(&buffer->lock)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
+        return 1;
+    }
 
     return 0;
 }
@@ -108,24 +130,40 @@ int buffer_push(SessionBuffer* buffer, SessionRequest req) {
  * @param buffer Pointer to the SessionBuffer.
  * @return The dequeued SessionRequest.
  */
-SessionRequest buffer_pop(SessionBuffer* buffer) {
+int buffer_pop(SessionBuffer* buffer, SessionRequest* req) {
 
-    pthread_mutex_lock(&buffer->lock);
+    int err;
+
+    if ((err = pthread_mutex_lock(&buffer->lock)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
+        return 1;
+    }
 
     // Wait until there is at least one pending request
     while (buffer->count == 0) {
-        pthread_cond_wait(&buffer->not_empty, &buffer->lock);
+        if ((err = pthread_cond_wait(&buffer->not_empty, &buffer->lock)) != 0) {
+            fprintf(stderr, "%s\n", strerror(err));
+            pthread_mutex_unlock(&buffer->lock);
+            return 1;
+        }
     }
 
     // Dequeue request, advance circular head index, and decrement count
-    SessionRequest poped_req = buffer->session_requests[buffer->head];
+    *req = buffer->session_requests[buffer->head];
     buffer->head = (buffer->head + 1) % buffer->capacity;
     buffer->count--;
 
     // Wake up the producer thread if it was waiting on a full buffer
-    pthread_cond_signal(&buffer->not_full);
+    if ((err = pthread_cond_signal(&buffer->not_full)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
+        pthread_mutex_unlock(&buffer->lock);
+        return 1;
+    }
 
-    pthread_mutex_unlock(&buffer->lock);
+    if ((err = pthread_mutex_unlock(&buffer->lock)) != 0) {
+        fprintf(stderr, "%s\n", strerror(err));
+        return 1;
+    }
 
-    return poped_req;
+    return 0;
 }
