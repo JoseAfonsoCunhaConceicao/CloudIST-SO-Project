@@ -99,4 +99,33 @@ int buffer_push(SessionBuffer* buffer, SessionRequest req) {
     return 0;
 }
 
-SessionRequest buffer_pop(SessionBuffer* buffer);
+/**
+ * Pops the next SessionRequest from the circular buffer (consumer).
+ *
+ * Blocks on the not_empty condition variable if the buffer is empty,
+ * removes the request at head, signals not_full, and releases the mutex.
+ *
+ * @param buffer Pointer to the SessionBuffer.
+ * @return The dequeued SessionRequest.
+ */
+SessionRequest buffer_pop(SessionBuffer* buffer) {
+
+    pthread_mutex_lock(&buffer->lock);
+
+    // Wait until there is at least one pending request
+    while (buffer->count == 0) {
+        pthread_cond_wait(&buffer->not_empty, &buffer->lock);
+    }
+
+    // Dequeue request, advance circular head index, and decrement count
+    SessionRequest poped_req = buffer->session_requests[buffer->head];
+    buffer->head = (buffer->head + 1) % buffer->capacity;
+    buffer->count--;
+
+    // Wake up the producer thread if it was waiting on a full buffer
+    pthread_cond_signal(&buffer->not_full);
+
+    pthread_mutex_unlock(&buffer->lock);
+
+    return poped_req;
+}
