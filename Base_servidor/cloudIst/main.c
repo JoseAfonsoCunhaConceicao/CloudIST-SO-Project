@@ -187,23 +187,6 @@ int main(int argc, char **argv){
                 }
 
             }
-
-            if (read_bytes == -1) {
-                close(resp_fd);
-                close(req_fd);
-                perror("read");
-                goto cleanup;
-            }
-
-            if (close(resp_fd) == -1) {
-                close(req_fd);
-                perror("close");
-                goto cleanup;
-            }
-            if (close(req_fd) == -1) {
-                perror("close");
-                goto cleanup;
-            }
         } 
 
     }

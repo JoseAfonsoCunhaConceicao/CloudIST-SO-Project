@@ -63,7 +63,17 @@ int handle_exe(DataCenter* dc, int req_fd, int resp_fd);
  */
 int handle_list(DataCenter* dc, int resp_fd);
 
-
+/**
+ * Worker thread entry point that serves client sessions concurrently.
+ *
+ * Continuously pops SessionRequests from the shared producer-consumer buffer,
+ * opens the client's response and request FIFOs, sends the DataCenter specs,
+ * and processes commands until DISCONNECT or EOF.
+ *
+ * @param arg Pointer to WorkerArgs containing DataCenter and SessionBuffer.
+ * @return NULL on thread exit.
+ */
+void* worker_thread(void* arg);
 
 
 

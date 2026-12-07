@@ -1,5 +1,9 @@
 #include "worker.h"
 
+#include <stdlib.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <string.h>
 
 int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
     char msg[MAX_STRING_SIZE + 2 * (MAX_PATH_SIZE + sizeof(size_t)) + sizeof(double)];
@@ -96,7 +100,7 @@ int handle_exe(DataCenter* dc, int req_fd, int resp_fd) {
         return 1;
     }
 
-    reservation_id[MAX_STRING_SIZE - 1] = "\0";
+    reservation_id[MAX_STRING_SIZE - 1] = '\0';
 
     // Launch reservation VMs and send 1-byte status reply
     int res = datacenter_execute(dc, reservation_id);
@@ -158,7 +162,7 @@ int handle_list(DataCenter* dc, int resp_fd) {
             off_set += sizeof(int);
             memcpy(vms_info + off_set, &dc->servers[idx].id, sizeof(size_t));
             off_set += sizeof(size_t);
-            vms_info[off_set++] = vm->state;
+            vms_info[off_set++] = (char) vm->state;
         }
     }
 
@@ -171,4 +175,87 @@ int handle_list(DataCenter* dc, int resp_fd) {
     pthread_mutex_unlock(&dc->lock);
 
     return 0;
+}
+
+void* worker_thread(void* arg) {
+    WorkerArgs* args = (WorkerArgs*) arg;
+
+    int req_fd = -1;
+    int resp_fd = -1;
+
+    SessionRequest req;
+
+    while (1) {
+        
+        // Block until a client SessionRequest is available
+        if (buffer_pop(args->buffer, &req) != 0) {
+            break;
+        }
+
+        // Open response pipe first (O_WRONLY) then request pipe (O_RDONLY) to avoid deadlock
+        if ((resp_fd = open(req.resp_pipe, O_WRONLY)) == -1) {
+            perror("open");
+            continue;
+        }
+
+        if ((req_fd = open(req.req_pipe, O_RDONLY)) == -1) {
+            close(resp_fd);
+            perror("open");
+            continue;
+        }
+
+        // Send DataCenter specifications back to the client
+        char resp[1 + 3 * sizeof(size_t) + sizeof(double)];
+        memset(resp, 0, sizeof(resp));
+
+        resp[0] = 0;
+        memcpy(resp + 1, &args->dc->num_servers, sizeof(size_t));
+        memcpy(resp + 1 + sizeof(size_t), &args->dc->servers[0].total.ram, sizeof(size_t));
+        memcpy(resp + 1 + 2 * sizeof(size_t), &args->dc->servers[0].total.disk, sizeof(size_t));
+        memcpy(resp + 1 + 3 * sizeof(size_t), &args->dc->servers[0].total.cpu, sizeof(double));
+
+        if (write(resp_fd, resp, sizeof(resp)) == -1) {
+            close(resp_fd);
+            close(req_fd);
+            perror("write");
+        }
+
+        // Session loop: process client commands until DISCONNECT or EOF
+        char op_code;
+        while (read(req_fd, &op_code, sizeof(char)) > 0) {
+            if (op_code == DISCONNECT) {
+                break;
+            } else if (op_code == DEFINE) {
+                if (handle_define(args->dc, req_fd, resp_fd) == 1) {
+                    break;
+                }
+            } else if (op_code == RESERVE) {
+                if (handle_reserve(args->dc, req_fd, resp_fd) == 1) {
+                    break;
+                }
+            } else if (op_code == EXE) {
+                if (handle_exe(args->dc, req_fd, resp_fd) == 1) {
+                    break;
+                }
+            } else if (op_code == LIST) {
+                if (handle_list(args->dc, resp_fd) == 1) {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+
+        // Close session FIFOs before picking up the next client
+        if (close(resp_fd) == -1) {
+                close(req_fd);
+                perror("close");
+            }
+            
+        if (close(req_fd) == -1) {
+            perror("close");
+        }
+    }
+
+    return NULL;
 }
