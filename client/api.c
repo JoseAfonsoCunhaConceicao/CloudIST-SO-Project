@@ -10,6 +10,11 @@
 #include "api.h"
 #include "parser.h"
 
+static int req_fd = -1;
+static int resp_fd = -1;
+static char req_pipe[MAX_STRING_SIZE] = {0};
+static char resp_pipe[MAX_STRING_SIZE] = {0};
+
 
 void pretty_print_cloud_specs(size_t num_servers, size_t ram, size_t disk, double cpus) {
     printf("╔══════════════════════════════════════════╗\n");
@@ -42,58 +47,301 @@ void print_vm(char * vm_id, char * vm_type_id, size_t server_id, char vm_state) 
                 convert_vm_state_to_string((VMState) vm_state));
 }
 
+/**
+ * Establishes a session with the CloudIST server via named pipes (FIFOs).
+ *
+ * 1. Creates the client's request and response FIFOs (unlinking any stale ones).
+ * 2. Sends a CONNECT request (OP_CODE = 1) to the server's registration FIFO
+ *    containing both client FIFO paths (40 bytes each) and the client_id.
+ * 3. Opens the session FIFOs (response for reading, request for writing) and
+ *    reads the server's reply with the DataCenter specifications.
+ *
+ * @return 0 on success, 1 on error or if the server rejects the connection.
+ */
 int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char const* server_pipe_path, unsigned int client_id) {
+
+    unlink(req_pipe_path);
+    if (mkfifo(req_pipe_path, 0666) == -1) {
+        return 1;
+    }
+    strncpy(req_pipe, req_pipe_path, 39);
+
+    unlink(resp_pipe_path);
+    if (mkfifo(resp_pipe_path, 0666) == -1) {
+        return 1;
+    }
+    strncpy(resp_pipe, resp_pipe_path, 39);
+
+    int server_fd;
+    if ((server_fd = open(server_pipe_path, O_WRONLY)) == -1) {
+        return 1;
+    }
+
+    // Serialize CONNECT message into a contiguous byte buffer to avoid struct padding
+    char msg[1 + 40 + 40 + sizeof(unsigned int)];
+    memset(msg, 0, sizeof(msg)); // Fills the whole vector with '\0'
+    msg[0] = CONNECT;
+    strncpy(msg + 1, req_pipe_path, 39);
+    strncpy(msg + 1 + MAX_STRING_SIZE, resp_pipe_path, 39);
+    memcpy(msg + 1 + 2 + MAX_STRING_SIZE, &client_id, sizeof(unsigned int));
+
+    if (write(server_fd, msg, sizeof(msg)) == -1) {
+        close(server_fd);
+        return 1;
+    }
     
-    (void) req_pipe_path;
-    (void) resp_pipe_path;
-    (void) server_pipe_path;
-    (void) client_id;
+    close(server_fd);
 
-    //TODO: create pipes and connect to the server through the server_pipe_path
-    printf("Connect: Implement me pls\n");
+    // Open response pipe first (O_RDONLY) then request pipe (O_WRONLY) to match server order
+    if ((resp_fd = open(resp_pipe_path, O_RDONLY)) == -1) {
+        return 1;
+    }
+    if ((req_fd = open (req_pipe_path, O_WRONLY)) == -1) {
+        close(resp_fd);
+        return 1;
+    }
 
-    // TODO: These values should be initialized with data received from the server
-    size_t num_servers = 0, ram = 0, disk = 0;
-    double cpus = 0.0;
+    char resp[1 + 3 * sizeof(size_t) + sizeof(double)];
+    if (read(resp_fd, resp, sizeof(resp)) == -1) {
+        close(resp_fd);
+        close(req_fd);
+        return 1;
+    }
+
+    // Deserialize server specifications from the response buffer
+    char result = resp[0];
+    if (result != 0) {
+        close(resp_fd);
+        close(req_fd);
+        return 1;
+    }
+    
+    size_t num_servers, ram, disk;
+    memcpy(&num_servers, resp + 1, sizeof(size_t));
+    memcpy(&ram, resp + 1 + sizeof(size_t), sizeof(size_t));
+    memcpy(&disk, resp + 1 + 2 * sizeof(size_t), sizeof(size_t));
+    
+    double cpus;
+    memcpy(&cpus, resp + 1 + 3 * sizeof(size_t), sizeof(double));
 
     //Print server's specifications to stdout
     pretty_print_cloud_specs(num_servers, ram, disk, cpus);
     return 0;
 }
 
-
+/**
+ * Terminates the active session with the CloudIST server.
+ *
+ * Sends a DISCONNECT request (OP_CODE = 2) over the request FIFO (no reply
+ * is expected), closes both session file descriptors, and unlinks the client FIFOs.
+ *
+ * @return 0 on success, 1 if writing, closing, or unlinking fails.
+ */
 int cloudIst_disconnect(void){
-    //TODO close pipes
-    printf("Implement me pls\n");
+
+    char op_code = DISCONNECT;
+    // Notify the server of disconnection (no response is expected)
+    if (write(req_fd, &op_code, sizeof(char)) == -1) {
+        close(req_fd);
+        close(resp_fd);
+        return 1;
+    }
+    
+    // Close session file descriptors and reset them to invalid (-1)
+    if (close(req_fd) == -1 || close(resp_fd) == -1) {
+        return 1;
+    }
+    
+    req_fd = -1;
+    resp_fd = -1;
+
+    // Remove client FIFO files from the filesystem
+    if (unlink(req_pipe) == -1 || unlink(resp_pipe) == -1) {
+        return 1;
+    }
+
     return 0;
 }
 
+/**
+ * Sends a DEFINE request (OP_CODE = 3) to register a new VM type on the server.
+ *
+ * Serializes the VMType fields into a contiguous byte buffer, writes it to the
+ * request FIFO, and waits for a 1-byte result code on the response FIFO.
+ *
+ * @param vm_type Struct containing the VM type ID, paths, and resource requirements.
+ * @return 0 on success, 1 on communication error or if the server rejects the definition.
+ */
 int cloudIst_define(VMType vm_type) {
-    (void) vm_type;
-    //TODO: send define command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
-    return 0;
+
+    char msg[1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
+
+    // Serialize DEFINE message into a contiguous byte buffer to avoid struct padding
+    // Pack string fields with null-termination guaranteed
+    memset(msg, 0, sizeof(msg));
+    msg[0] = DEFINE;
+    strncpy(msg + 1, vm_type.id, MAX_STRING_SIZE - 1);
+    strncpy(msg + 1 + MAX_STRING_SIZE, vm_type.input_folder, MAX_PATH_SIZE - 1);
+    strncpy(msg + 1 + MAX_STRING_SIZE + MAX_PATH_SIZE, vm_type.exec_path, MAX_PATH_SIZE - 1);
+    memcpy(msg + 1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE, &vm_type.required.ram, sizeof(size_t));
+    memcpy(msg + 1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + sizeof(size_t), &vm_type.required.disk, sizeof(size_t));
+    memcpy(msg + 1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t), &vm_type.required.cpu, sizeof(double));
+
+    // Send serialized DEFINE request to the server
+    if (write(req_fd, msg, sizeof(msg)) == -1) {
+        return 1;
+    }
+
+    // Wait for 1-byte operation status (0 = success)
+    char result;
+    if (read(resp_fd, &result, sizeof(char)) == -1) {
+        return 1;
+    }
+
+    return result == 0 ? 0 : 1;
 }
 
+/**
+ * Sends a RESERVE request (OP_CODE = 4) to create a VM reservation on the server.
+ *
+ * Validates the item count, serializes the reservation header and all items
+ * sequentially into a byte buffer, writes it to the request FIFO, and waits
+ * for a 1-byte result code on the response FIFO.
+ *
+ * @param reservation Struct containing the reservation ID and requested VM items.
+ * @return 0 on success, 1 on invalid item count, communication error, or server rejection.
+ */
 int cloudIst_reserve(Reservation reservation) {
-    (void) reservation;
-    //TODO: send reserve command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
-    return 0;
+
+    if (reservation.items_count > MAX_RESERVATIONS_ITEMS) {
+        return 1;
+    }
+    
+    char msg[1 + MAX_STRING_SIZE + sizeof(size_t) + reservation.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
+
+    // Serialize RESERVE header (OP_CODE, reservation ID, items_count)
+    memset(msg, 0, sizeof(msg));
+    msg[0] = RESERVE;
+
+    strncpy(msg + 1, reservation.id, MAX_STRING_SIZE);
+    memcpy(msg + 1 + MAX_STRING_SIZE, &reservation.items_count, sizeof(size_t));
+
+    // Serialize each reservation item using a running byte offset
+    size_t off_set = 1 + MAX_STRING_SIZE + sizeof(size_t);
+    for (size_t i = 0; i < reservation.items_count; i++) {
+        memcpy(msg + off_set, reservation.items[i].vm_type_id, MAX_STRING_SIZE - 1);
+        off_set += MAX_STRING_SIZE;
+        memcpy(msg + off_set, &reservation.items[i].amount, sizeof(size_t));
+        off_set += sizeof(size_t);
+        memcpy(msg + off_set, &reservation.items[i].server_id, sizeof(size_t));
+        off_set += sizeof(size_t);
+    }
+
+    // Send serialized RESERVE request to the server
+    if (write(req_fd, msg, sizeof(msg)) == -1) {
+        return 1;
+    }
+
+    // Wait for 1-byte operation status (0 = success)
+    char result;
+    if (read(resp_fd, &result, sizeof(char)) == -1) {
+        return 1;
+    }
+
+    return result == 0 ? 0 : 1;
 }
 
+/**
+ * Sends an EXE/RUN request (OP_CODE = 5) to start a reserved set of VMs.
+ *
+ * Serializes the reservation ID into a fixed-size buffer, writes it to the
+ * request FIFO, and waits for a 1-byte result code on the response FIFO.
+ *
+ * @param reservation_id String identifying the reservation to run.
+ * @return 0 on success, 1 on communication error or if the server rejects the request.
+ */
 int cloudIst_run(char *reservation_id) {
-    (void) reservation_id;
     //TODO: send run/arranca command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
-    return 0;
+    char msg[1 + MAX_STRING_SIZE];
+
+    // Serialize EXE request (OP_CODE + 40-byte reservation ID)
+    memset(msg, 0, sizeof(msg));
+
+    msg[0] = EXE;
+    strncpy(msg + 1, reservation_id, MAX_STRING_SIZE - 1);
+
+    // Send serialized EXE request to the server
+    if (write(req_fd, msg, sizeof(msg)) == -1) {
+        return 1;
+    }
+
+    // Wait for 1-byte operation status (0 = success)
+    char result;
+    if (read(resp_fd, &result, sizeof(char)) == -1) {
+        return 1;
+    }
+
+    return result == 0 ? 0 : 1;
 }
 
+/**
+ * Sends a LIST request (OP_CODE = 6) to retrieve all VMs allocated on the server.
+ *
+ * Reads the response header (result + num_vms), then reads each VM entry
+ * sequentially and prints it to stdout using print_vm().
+ *
+ * @return 0 on success, 1 on communication error or server failure.
+ */
 int cloudIst_list_vms() {
-    //TODO: send List command to the server (through the request pipe) and wait for the response (through the response pipe)
-    printf("Implement me pls\n");
+    
+    char msg = LIST;
 
-    //TODO: dont forget to print output to stdout using the format from function print_vm()
+    // Send LIST request (OP_CODE = 6) to the server
+    if (write(req_fd, &msg, sizeof(char)) == -1) {
+        return 1;
+    }
+
+    // Read response header (1-byte result + num_of_vms)
+    char resp[1 + sizeof(size_t)];
+    if (read(resp_fd, resp, sizeof(resp)) == -1) {
+        return 1;
+    }
+
+    if (resp[0] != 0) {
+        return 1;
+    }
+
+    
+    size_t num_of_vms;
+    memcpy(&num_of_vms, resp + 1, sizeof(size_t));
+
+    // Read all VM entries in bulk from the response FIFO
+    char vms_info[num_of_vms * (MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + sizeof(char))];
+    if (read(resp_fd, vms_info, sizeof(vms_info)) == -1) {
+        return -1;
+    }
+
+    char vm_id[MAX_VM_ID_STRING], vm_type_id[MAX_STRING_SIZE], vm_state;
+    int client_id;
+    size_t server_id;
+
+    // Deserialize each VM entry and print it to stdout
+    size_t off_set = 0;
+    for (size_t i = 0; i < num_of_vms; i++) {
+        strncpy(vm_id, vms_info + off_set, MAX_VM_ID_STRING - 1);
+        off_set += MAX_VM_ID_STRING;
+        strncpy(vm_type_id, vms_info + off_set, MAX_STRING_SIZE - 1);
+        off_set += MAX_STRING_SIZE;
+        memcpy(&client_id, vms_info + off_set, sizeof(int));
+        off_set += sizeof(int);
+        memcpy(&server_id, vms_info + off_set, sizeof(size_t));
+        off_set += sizeof(size_t);
+        vm_state = vms_info[off_set];
+        off_set += sizeof(char);
+
+        print_vm(vm_id, vm_type_id, server_id, vm_state);
+    }
+    
     return 0;
 }
 
