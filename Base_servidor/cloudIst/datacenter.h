@@ -27,6 +27,10 @@ typedef struct DataCenter {
     pthread_t waiter_tid;
 
     size_t local_cores;
+
+    pthread_cond_t timeout;
+    pthread_t timeout_tid;
+
 } DataCenter;
 /**
  * Thread-safe printf: prints to stdout while holding the print lock

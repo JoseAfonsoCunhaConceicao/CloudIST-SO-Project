@@ -79,6 +79,8 @@ int datacenter_init(DataCenter *dc) {
   dc->num_vm_types = 0;
   dc->num_reservations = 0;
 
+  pthread_cond_init(&dc->timeout, NULL);
+
   int init_error = pthread_mutex_init(&dc->lock, NULL);
   if (init_error != 0) {
     fprintf(stderr, "Failed to initialize Data Center mutex: %s\n",
@@ -95,6 +97,14 @@ int datacenter_init(DataCenter *dc) {
     return 1;
   }
 
+  init_error = pthread_create(&dc->timeout_tid, NULL, datacenter_timeout, (void*) dc);
+  if (init_error != 0) {
+    fprintf(stderr, "Failed to create VM waiting thread: %s\n",
+            strerror(init_error));
+    pthread_mutex_destroy(&dc->lock);
+    return 1;
+  }
+
   return 0;
 }
 
@@ -102,6 +112,7 @@ void datacenter_destroy(DataCenter *dc) {
   // Set the stop flag under the lock so the waiter sees it consistently.
   pthread_mutex_lock(&dc->lock);
   dc->running = 0;
+  pthread_cond_signal(&dc->timeout);
   pthread_mutex_unlock(&dc->lock);
 
   pthread_join(dc->waiter_tid, NULL);
@@ -385,30 +396,30 @@ int datacenter_define_VM(DataCenter *dc, VMType *type){
 }
 
 int datacenter_reserve(DataCenter *dc, Reservation *reservation) {
-    if(reservation_validate(dc, reservation)) {
+  if(reservation_validate(dc, reservation)) {
+    return 1;
+  }
+
+  while(1) {
+    switch(reservation_try_apply(dc, reservation)) {
+      case 0: // success
+        return 0;
+
+      case 2: // failure, don't try again
         return 1;
-    }
 
-    while(1) {
-        switch(reservation_try_apply(dc, reservation)) {
-            case 0: // success
-                return 0;
+      case 1: // failure, resources in used
 
-            case 2: // failure, don't try again
-                return 1;
-
-            case 1: // failure, resources in used
-
-                fprintf(stderr, "No enough current capacity. Waiting...\n");
+        fprintf(stderr, "No enough current capacity. Waiting...\n");
                 // Wait for 1 second before trying again 
                 //(could be improved with a condition variable to avoid busy waiting)
-                sleep(1); 
-                continue;
+        sleep(1); 
+        continue;
 
-            default:
-                return 1;
-        }
-    }  
+      default:
+        return 1;
+    }
+  }  
 }
 
 int datacenter_execute(DataCenter *dc, const char *reservation_id) {
@@ -416,18 +427,27 @@ int datacenter_execute(DataCenter *dc, const char *reservation_id) {
     Reservation *res = find_pending_reservation(dc, reservation_id);
 
     if (!res) {
-        pthread_mutex_unlock(&dc->lock);
-        return 1;
+      pthread_mutex_unlock(&dc->lock);
+      return 1;
     }
+
+    if (clock_gettime(CLOCK_REALTIME, &res->expiring_time) != 0) {
+      pthread_mutex_unlock(&dc->lock);
+      return 1;
+    }
+
+    res->expiring_time.tv_sec += res->timeout;
 
     // Must be set before spawn_all_vms, otherwise might race with the waiting thread
     res->running_vms = res->num_vms;
     if (spawn_all_vms(res) != 0) {
-        pthread_mutex_unlock(&dc->lock);
-        return 1;
+      pthread_mutex_unlock(&dc->lock);
+      return 1;
     }
 
     res->state = RES_STATE_RUNNING;
+
+    pthread_cond_signal(&dc->timeout);
 
     pthread_mutex_unlock(&dc->lock);
 

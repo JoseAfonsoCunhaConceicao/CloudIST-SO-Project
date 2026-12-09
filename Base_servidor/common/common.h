@@ -74,7 +74,7 @@ typedef struct Reservation {
     pid_t client_pid;                               // Id of the child process that handles the reservation
     unsigned int timeout;                           // Max time that the vms, associated with the reserve, can execute in.
 
-    struct timespec expiring_time;                  // Struct that 
+    struct timespec expiring_time;                  // Absolute timestamp (start time + timeout) when the reservation expires.
 } Reservation;
 
 // Opcodes for client-server communication
