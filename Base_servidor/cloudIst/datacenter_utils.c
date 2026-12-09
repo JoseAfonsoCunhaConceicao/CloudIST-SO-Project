@@ -384,25 +384,26 @@ int vm_prepare_directory(const char *reservation_id, VM *vm, char *vm_dir, size_
 	return 0;
 }
 
-// CPULIMIT = 100 * VM vCPUs * local cores selected for CloudIST
-//            / (vCPUs per server * number of servers)
-// May exceed 100; its maximum is 100 * local cores.
-static long vm_cpu_limit(DataCenter *dc, VMType *type) {
-	double limit = 100.0 * type->required.cpu * (double) dc->local_cores
-	               / (dc->servers[0].total.cpu * (double) dc->num_servers);
-	long max_limit = 100 * (long) dc->local_cores;
-	long rounded = lround(limit);
+// // CPULIMIT = 100 * VM vCPUs * local cores selected for CloudIST
+// //            / (vCPUs per server * number of servers)
+// // May exceed 100; its maximum is 100 * local cores.
+// static long vm_cpu_limit(DataCenter *dc, VMType *type) {
+// 	double limit = 100.0 * type->required.cpu * (double) dc->local_cores
+// 	               / (dc->servers[0].total.cpu * (double) dc->num_servers);
+// 	long max_limit = 100 * (long) dc->local_cores;
+// 	long rounded = lround(limit);
 
-	if (rounded < 1)
-		return 1;
+// 	if (rounded < 1)
+// 		return 1;
 
-	if (rounded > max_limit)
-		return max_limit;
+// 	if (rounded > max_limit)
+// 		return max_limit;
 
-	return rounded;
-}
+// 	return rounded;
+// }
 
-void spawn_vm_child(DataCenter *dc, VM *vm, const char *vm_dir) {
+//void spawn_vm_child(DataCenter *dc, VM *vm, const char *vm_dir) {
+void spawn_vm_child(VM *vm, const char *vm_dir) {
 	// RAM
 	struct rlimit mem_limit;
 	rlim_t ram_bytes = (rlim_t)vm->type->required.ram * 1024 * 1024 * 1024;
@@ -412,8 +413,8 @@ void spawn_vm_child(DataCenter *dc, VM *vm, const char *vm_dir) {
 		perror("Failed to set RAM limit");
 	}
 
-	char cpu_limit_str[32];
-	snprintf(cpu_limit_str, sizeof(cpu_limit_str), "%ld", vm_cpu_limit(dc, vm->type));
+	// char cpu_limit_str[32];
+	// snprintf(cpu_limit_str, sizeof(cpu_limit_str), "%ld", vm_cpu_limit(dc, vm->type));
 
 	char exec_path[MAX_PATH_SIZE];
 
@@ -440,20 +441,21 @@ void spawn_vm_child(DataCenter *dc, VM *vm, const char *vm_dir) {
 	}
 	close(null_fd);
 
-	execlp("cpulimit",
-					"cpulimit",
-					"-q",                 // Mute messages like "process XXXX detected/dead!".
-					"-f",                 // Makes cpu limit run on the foreground.
-					"-l", cpu_limit_str,
-					"--",
-					exec_path,
-					NULL);
+	// execlp("cpulimit",
+	// 				"cpulimit",
+	// 				"-q",                 // Mute messages like "process XXXX detected/dead!".
+	// 				"-f",                 // Makes cpu limit run on the foreground.
+	// 				"-l", cpu_limit_str,
+	// 				"--",
+	// 				exec_path,
+	// 				NULL);
 	// failed to exec
 	fprintf(stderr, "Failed to exec for VM %s.\n", vm->id);
 	_exit(1);
 }
 
-int spawn_all_vms(DataCenter *dc, Reservation *res) {
+//int spawn_all_vms(DataCenter *dc, Reservation *res) {
+int spawn_all_vms(Reservation *res) {
 	for (size_t i = 0; i < res->num_vms; i++) {
 		VM *vm = res->vms[i];
 
@@ -469,7 +471,7 @@ int spawn_all_vms(DataCenter *dc, Reservation *res) {
 				fprintf(stderr, "Failed to fork for VM %s.\n", vm->id);
 				return 1;
 		} else if (pid == 0) {
-				spawn_vm_child(dc, vm, vm_dir); // does not return
+				spawn_vm_child(vm, vm_dir); // does not return
 		} else {
 				vm->pid = pid;
 				vm->state = VM_STATE_RUNNING;

@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <pthread.h>
+#include <string.h>
 
 #include "parser.h"
 #include "datacenter.h"
@@ -82,7 +83,8 @@ int main(int argc, char **argv){
     WorkerArgs worker_args = { .dc = &dc, .buffer = &buffer };
 
     // Allocate and spawn max_clients worker threads
-    if (workers = malloc(max_clients * sizeof(pthread_t)) == NULL) {
+    workers = malloc((size_t)max_clients * sizeof(*workers));
+    if (workers == NULL) {
         result = 1;
         goto cleanup;
     }
