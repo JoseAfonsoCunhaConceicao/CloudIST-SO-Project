@@ -70,6 +70,11 @@ typedef struct Reservation {
     size_t num_vms;                                 // Number of VMs in this reservation.
     size_t running_vms;                           
     ReservationState state;                         // State of the reservation.
+
+    pid_t client_pid;                               // Id of the child process that handles the reservation
+    unsigned int timeout;                           // Max time that the vms, associated with the reserve, can execute in.
+
+    struct timespec expiring_time;                  // Struct that 
 } Reservation;
 
 // Opcodes for client-server communication

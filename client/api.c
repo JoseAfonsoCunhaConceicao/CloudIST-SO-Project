@@ -78,12 +78,15 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     }
 
     // Serialize CONNECT message into a contiguous byte buffer to avoid struct padding
-    char msg[1 + 40 + 40 + sizeof(unsigned int)];
+    char msg[1 + 40 + 40 + sizeof(unsigned int) + sizeof(pid_t)];
     memset(msg, 0, sizeof(msg)); // Fills the whole vector with '\0'
     msg[0] = CONNECT;
     strncpy(msg + 1, req_pipe_path, 39);
     strncpy(msg + 1 + MAX_STRING_SIZE, resp_pipe_path, 39);
-    memcpy(msg + 1 + 2 + MAX_STRING_SIZE, &client_id, sizeof(unsigned int));
+    memcpy(msg + 1 + 2*MAX_STRING_SIZE, &client_id, sizeof(unsigned int));
+
+    pid_t pid = getpid();
+    memcpy(msg + 1 + 2*MAX_STRING_SIZE + sizeof(unsigned int), &pid, sizeof(pid_t));
 
     if (write(server_fd, msg, sizeof(msg)) == -1) {
         close(server_fd);
@@ -217,17 +220,19 @@ int cloudIst_reserve(Reservation reservation) {
         return 1;
     }
     
-    char msg[1 + MAX_STRING_SIZE + sizeof(size_t) + reservation.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
+    char msg[1 + MAX_STRING_SIZE + sizeof(size_t) + reservation.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t)) + sizeof(unsigned int)];
 
-    // Serialize RESERVE header (OP_CODE, reservation ID, items_count)
+    // Serialize RESERVE header (OP_CODE, reservation ID, items_count, timeout)
     memset(msg, 0, sizeof(msg));
     msg[0] = RESERVE;
 
     strncpy(msg + 1, reservation.id, MAX_STRING_SIZE);
     memcpy(msg + 1 + MAX_STRING_SIZE, &reservation.items_count, sizeof(size_t));
 
+    memcpy(msg + 1 + MAX_STRING_SIZE + sizeof(size_t), &reservation.timeout, sizeof(unsigned int));
+
     // Serialize each reservation item using a running byte offset
-    size_t off_set = 1 + MAX_STRING_SIZE + sizeof(size_t);
+    size_t off_set = 1 + MAX_STRING_SIZE + sizeof(size_t) + sizeof(unsigned int);
     for (size_t i = 0; i < reservation.items_count; i++) {
         memcpy(msg + off_set, reservation.items[i].vm_type_id, MAX_STRING_SIZE - 1);
         off_set += MAX_STRING_SIZE;

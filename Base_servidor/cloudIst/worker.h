@@ -33,9 +33,10 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd);
  * @param dc Pointer to the DataCenter.
  * @param req_fd File descriptor of the client's request FIFO.
  * @param resp_fd File descriptor of the client's response FIFO.
+ * @param client_pid Process id of the client that requested this reservation.
  * @return 0 on communication success, 1 on read/write error or invalid item count.
  */
-int handle_reserve(DataCenter* dc, int req_fd, int resp_fd);
+int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid);
 
 /**
  * Handles an EXE/RUN request (OP_CODE = 5) from a connected client.

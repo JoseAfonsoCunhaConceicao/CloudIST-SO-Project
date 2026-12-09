@@ -102,7 +102,7 @@ int main(int argc, char **argv){
     }
 
     while (1) {
-        char msg[1 + 2 * MAX_STRING_SIZE + sizeof(unsigned int)];
+        char msg[1 + 2 * MAX_STRING_SIZE + sizeof(unsigned int) + sizeof(pid_t)];
         ssize_t read_bytes;
         if ((read_bytes = read(reg_fd, msg, sizeof(msg))) == -1) {
             perror("read");
@@ -133,10 +133,11 @@ int main(int argc, char **argv){
 
             SessionRequest req;
 
-            // Extract client FIFO paths and client_id from CONNECT request
+            // Extract client FIFO paths, client_id and client_pid from CONNECT request
             memcpy(req.req_pipe, msg + 1, MAX_STRING_SIZE);
             memcpy(req.resp_pipe, msg + 1 + MAX_STRING_SIZE, MAX_STRING_SIZE);
-            memcpy(&req.client_id, msg + 1 + 2 * MAX_STRING_SIZE, sizeof(unsigned int));
+            memcpy(&req.client_id, msg + 1 + 2*MAX_STRING_SIZE, sizeof(unsigned int));
+            memcpy(&req.client_pid, msg + 1 + 2*MAX_STRING_SIZE + sizeof(unsigned int), sizeof(pid_t));
 
             buffer_push(&buffer, req);
         }

@@ -10,6 +10,7 @@ typedef struct {
     char req_pipe[MAX_STRING_SIZE];
     char resp_pipe[MAX_STRING_SIZE];
     unsigned int client_id;
+    pid_t client_pid;
 } SessionRequest;
 
 typedef struct {

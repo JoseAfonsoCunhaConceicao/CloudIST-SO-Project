@@ -38,11 +38,11 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
     return 0;
 }
 
-int handle_reserve(DataCenter* dc, int req_fd, int resp_fd) {
-    char msg[MAX_STRING_SIZE + sizeof(size_t)];
+int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid) {
+    char msg[MAX_STRING_SIZE + sizeof(size_t) + sizeof(unsigned int)];
     memset(msg, 0, sizeof(msg));
 
-    // Read reservation header (reservation ID + items_count)
+    // Read reservation header (reservation ID + items_count + timeout)
     if (read(req_fd, msg, sizeof(msg)) == -1) {
         perror("read");
         return 1;
@@ -57,6 +57,8 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd) {
     if (res_req.items_count > MAX_RESERVATIONS_ITEMS) {
         return 1;
     }
+
+    memcpy(&res_req.timeout, msg + MAX_STRING_SIZE + sizeof(size_t), sizeof(unsigned int));
 
     // Read all reservation items payload
     char items_req[res_req.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
@@ -75,7 +77,7 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd) {
         memcpy(&res_req.items[i].server_id, items_req + off_set, sizeof(size_t));
         off_set += sizeof(size_t);
     }
-
+    res_req.client_pid = client_pid;
     // Submit reservation to DataCenter and send 1-byte status reply
     int res = datacenter_reserve(dc, &res_req);
 
@@ -230,7 +232,7 @@ void* worker_thread(void* arg) {
                     break;
                 }
             } else if (op_code == RESERVE) {
-                if (handle_reserve(args->dc, req_fd, resp_fd) == 1) {
+                if (handle_reserve(args->dc, req_fd, resp_fd, req.client_pid) == 1) {
                     break;
                 }
             } else if (op_code == EXE) {
