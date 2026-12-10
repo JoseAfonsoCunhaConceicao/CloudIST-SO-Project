@@ -65,6 +65,7 @@ int reservation_validate(DataCenter *dc, Reservation *reservation) {
 
     if (amount == 0 || amount > MAX_RESERVATION_VMS - total_vms) {
 			fprintf(stderr, "Reservation exceeds VM limit or has zero VMs.\n");
+			pthread_mutex_unlock(&dc->lock);
 			return 1;
     }
 
@@ -278,7 +279,11 @@ void vm_destroy(DataCenter *dc, pid_t term_vm) {
 
 			if(reservation->running_vms == 0)
 				reservation_destroy(dc, reservation);
+
+			break;
 		}
+		if (vm_to_destroy != NULL)
+			break;
 	}
 
 	if (vm_to_destroy == NULL) {

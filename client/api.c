@@ -322,6 +322,10 @@ int cloudIst_list_vms() {
     size_t num_of_vms;
     memcpy(&num_of_vms, resp + 1, sizeof(size_t));
 
+    if (num_of_vms == 0) {
+        return 0;
+    }
+
     // Read all VM entries in bulk from the response FIFO
     char vms_info[num_of_vms * (MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + sizeof(char))];
     if (read(resp_fd, vms_info, sizeof(vms_info)) == -1) {
@@ -384,7 +388,7 @@ int send_command(ParsedCommand *cmd) {
             if (cloudIst_list_vms()) {
                 fprintf(stderr, "Failed to list VMs.\n");
             } else {
-                printf("show list");
+                printf("show list\n");
             }
             break;
 

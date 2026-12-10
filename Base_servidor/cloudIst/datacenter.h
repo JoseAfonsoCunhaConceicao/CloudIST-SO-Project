@@ -129,6 +129,14 @@ int datacenter_execute(DataCenter *dc, const char *reservation_id);
  */
 void datacenter_wait(unsigned int delay_ms);
 
+/**
+ * Cleans up all pending reservations belonging to a disconnecting client,
+ * freeing their allocated VMs and returning their resources to the hosting servers.
+ * Running reservations are left untouched.
+ *
+ * @param dc Pointer to a Data Center.
+ * @param client_pid Process ID of the client whose pending reservations will be removed.
+ */
 void datacenter_cleanup_pending_reservations(DataCenter *dc, pid_t client_pid);
 
 #endif // DATACENTER__H
