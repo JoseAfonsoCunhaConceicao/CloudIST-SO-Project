@@ -10,6 +10,18 @@
 #include <signal.h>
 #include <errno.h>
 
+static volatile sig_atomic_t timeout_received = 0;
+
+/**
+ * Auxiliar function to handle the signal sent to kill the
+ * @param sig
+ */
+static void sig_handler(int sig) {
+    if (sig == SIGUSR1) {
+        timeout_received = 1;
+    }
+}
+
 void run_commands(int);
 
 int main(int argc, char **argv){
@@ -51,6 +63,14 @@ int main(int argc, char **argv){
         return 1;
     }
 
+    struct sigaction sa = {0};
+    sa.sa_flags = 0;
+    sa.sa_handler = sig_handler;
+    sigemptyset(&sa.sa_mask);
+
+    sigaction(SIGUSR1, &sa, 0);
+
+
     run_commands(input_fd);
 
     int ret = 0;
@@ -79,8 +99,22 @@ void run_commands(int fd) {
             fflush(stdout);
         }
 
+        // Signal to kill received
+        if (timeout_received == 1) {
+            fprintf(stderr, "[TIMEOUT]: vms could not finish within the timeout set\n");
+            fflush(stderr);
+            break;
+        }
+
         ParsedCommand cmd = {0};
         parse_cmd(fd, &cmd);
+
+        // Signal to kill received
+        if (timeout_received == 1) {
+            fprintf(stderr, "[TIMEOUT]: vms could not finish within the timeout set\n");
+            fflush(stderr);
+            break;
+        }
 
         if (cmd.type == EOC)
             break;
