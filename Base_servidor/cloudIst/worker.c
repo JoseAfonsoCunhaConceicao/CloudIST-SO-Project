@@ -38,11 +38,11 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
     return 0;
 }
 
-int handle_reserve(DataCenter* dc, int req_fd, int resp_fd) {
-    char msg[MAX_STRING_SIZE + sizeof(size_t)];
+int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid, int *has_reserved) {
+    char msg[MAX_STRING_SIZE + sizeof(size_t) + sizeof(unsigned int)];
     memset(msg, 0, sizeof(msg));
 
-    // Read reservation header (reservation ID + items_count)
+    // Read reservation header (reservation ID + items_count + timeout)
     if (read(req_fd, msg, sizeof(msg)) == -1) {
         perror("read");
         return 1;
@@ -57,6 +57,8 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd) {
     if (res_req.items_count > MAX_RESERVATIONS_ITEMS) {
         return 1;
     }
+
+    memcpy(&res_req.timeout, msg + MAX_STRING_SIZE + sizeof(size_t), sizeof(unsigned int));
 
     // Read all reservation items payload
     char items_req[res_req.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
@@ -75,9 +77,16 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd) {
         memcpy(&res_req.items[i].server_id, items_req + off_set, sizeof(size_t));
         off_set += sizeof(size_t);
     }
+    res_req.client_pid = client_pid;
 
-    // Submit reservation to DataCenter and send 1-byte status reply
-    int res = datacenter_reserve(dc, &res_req);
+    int res = 1;
+    if (!(*has_reserved)) {
+        // Submit reservation to DataCenter and send 1-byte status reply
+        res = datacenter_reserve(dc, &res_req);
+        if (res == 0) {
+            *has_reserved = 1;
+        }
+    }
 
     char result = (res == 0) ? 0 : 1;
 
@@ -221,6 +230,7 @@ void* worker_thread(void* arg) {
         }
 
         // Session loop: process client commands until DISCONNECT or EOF
+        int has_reserved = 0;
         char op_code;
         while (read(req_fd, &op_code, sizeof(char)) > 0) {
             if (op_code == DISCONNECT) {
@@ -230,7 +240,7 @@ void* worker_thread(void* arg) {
                     break;
                 }
             } else if (op_code == RESERVE) {
-                if (handle_reserve(args->dc, req_fd, resp_fd) == 1) {
+                if (handle_reserve(args->dc, req_fd, resp_fd, req.client_pid, &has_reserved) == 1) {
                     break;
                 }
             } else if (op_code == EXE) {
@@ -245,6 +255,9 @@ void* worker_thread(void* arg) {
                 break;
             }
         }
+
+        // Clean up any PENDING reservations left by this client before closing session
+        datacenter_cleanup_pending_reservations(args->dc, req.client_pid);
 
         // Close session FIFOs before picking up the next client
         if (close(resp_fd) == -1) {

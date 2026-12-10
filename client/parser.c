@@ -389,6 +389,13 @@ size_t parse_reserve(int fd, Reservation *reservation, size_t max_pairs){
     cleanup(fd, delimiter);
     return 0;
   }
+  size_t tmp_timeout = tmp.timeout;
+  // Parse reservation timeout for each vm
+  if(read_size_t(fd, &tmp_timeout, &delimiter) != 0 || delimiter != ' '){
+    cleanup(fd, delimiter);
+    return 0;
+  }
+  tmp.timeout = (unsigned int) tmp_timeout;
 
   // Parse VM type and Number of VMs being reserved pairs.
   tmp.items_count = 0;

@@ -27,6 +27,10 @@ typedef struct DataCenter {
     pthread_t waiter_tid;
 
     size_t local_cores;
+
+    pthread_cond_t timeout;
+    pthread_t timeout_tid;
+
 } DataCenter;
 /**
  * Thread-safe printf: prints to stdout while holding the print lock
@@ -38,6 +42,12 @@ typedef struct DataCenter {
  */
 void datacenter_printf(const char *format, ...)
     __attribute__((format(printf, 1, 2)));
+
+/**
+ * Monitors running reservations, terminates expired VMs (SIGTERM -> 2s -> SIGKILL),
+ * and notifies the client via SIGUSR1.
+ */
+void *datacenter_timeout(void *arg);
 
 /**
  * Initializes a Data Center.
@@ -118,5 +128,7 @@ int datacenter_execute(DataCenter *dc, const char *reservation_id);
  * @param delay_ms Delay in ms.
  */
 void datacenter_wait(unsigned int delay_ms);
+
+void datacenter_cleanup_pending_reservations(DataCenter *dc, pid_t client_pid);
 
 #endif // DATACENTER__H
