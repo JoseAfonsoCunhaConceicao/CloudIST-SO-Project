@@ -44,6 +44,12 @@ void datacenter_printf(const char *format, ...)
     __attribute__((format(printf, 1, 2)));
 
 /**
+ * Monitors running reservations, terminates expired VMs (SIGTERM -> 2s -> SIGKILL),
+ * and notifies the client via SIGUSR1.
+ */
+void *datacenter_timeout(void *arg);
+
+/**
  * Initializes a Data Center.
  *
  * @param dc DataCenter being initialized.
