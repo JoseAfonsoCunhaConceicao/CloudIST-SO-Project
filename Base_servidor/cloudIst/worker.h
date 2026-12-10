@@ -36,7 +36,7 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd);
  * @param client_pid Process id of the client that requested this reservation.
  * @return 0 on communication success, 1 on read/write error or invalid item count.
  */
-int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid);
+int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid, int *has_reserved);
 
 /**
  * Handles an EXE/RUN request (OP_CODE = 5) from a connected client.

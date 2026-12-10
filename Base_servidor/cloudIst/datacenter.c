@@ -40,7 +40,7 @@ void datacenter_printf(const char *format, ...) {
  */
 static int check_timespec(struct timespec time1, struct timespec time2) {
   if (time1.tv_sec < time2.tv_sec 
-    || (time1.tv_sec == time2.tv_sec && time2.tv_nsec < time1.tv_nsec)) 
+    || (time1.tv_sec == time2.tv_sec && time1.tv_nsec < time2.tv_nsec)) 
   {
     return 1;
   } else
@@ -122,8 +122,8 @@ void * datacenter_timeout(void *arg) {
           }
         }
         target->state = RES_STATE_FINISHED;
-        kill(client_pid, SIGUSR1);
       }
+      kill(client_pid, SIGUSR1);
     }
   }
 }
@@ -456,4 +456,39 @@ int datacenter_list(DataCenter *dc) {
 void datacenter_wait(unsigned int delay_ms){
   struct timespec delay = (struct timespec){delay_ms / 1000, (delay_ms % 1000) * 1000000};
   nanosleep(&delay, NULL);
+}
+
+void datacenter_cleanup_pending_reservations(DataCenter *dc, pid_t client_pid) {
+  pthread_mutex_lock(&dc->lock);
+
+  size_t i = dc->num_reservations;
+  while (i > 0) {
+    i--;
+    Reservation *res = &dc->reservations[i];
+    if (res->state == RES_STATE_PENDING && res->client_pid == client_pid) {
+      for (size_t k = 0; k < res->num_vms; k++) {
+        VM *vm = res->vms[k];
+        if (vm == NULL) continue;
+
+        Server *server = vm->server;
+        resources_add(&server->available, vm->type->required);
+
+        for (size_t j = 0; j < server->num_hosted_vms; j++) {
+          if (server->hosted_vms[j] == vm) {
+            memmove(&server->hosted_vms[j],
+                    &server->hosted_vms[j + 1],
+                    (server->num_hosted_vms - j - 1) * sizeof(VM *));
+            server->num_hosted_vms--;
+            break;
+          }
+        }
+        free(vm);
+        res->vms[k] = NULL;
+      }
+      res->running_vms = 0;
+      reservation_destroy(dc, res);
+    }
+  }
+
+  pthread_mutex_unlock(&dc->lock);
 }

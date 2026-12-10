@@ -74,6 +74,8 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
     int server_fd;
     if ((server_fd = open(server_pipe_path, O_WRONLY)) == -1) {
+        unlink(req_pipe_path);
+        unlink(resp_pipe_path);
         return 1;
     }
 

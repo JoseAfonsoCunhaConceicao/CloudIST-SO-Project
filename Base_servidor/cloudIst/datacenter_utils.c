@@ -450,6 +450,8 @@ void spawn_vm_child(VM *vm, const char *vm_dir) {
 	// 				exec_path,
 	// 				NULL);
 	// failed to exec
+
+	execl(exec_path, exec_path, NULL);
 	fprintf(stderr, "Failed to exec for VM %s.\n", vm->id);
 	_exit(1);
 }

@@ -129,4 +129,6 @@ int datacenter_execute(DataCenter *dc, const char *reservation_id);
  */
 void datacenter_wait(unsigned int delay_ms);
 
+void datacenter_cleanup_pending_reservations(DataCenter *dc, pid_t client_pid);
+
 #endif // DATACENTER__H
