@@ -92,7 +92,7 @@ void * datacenter_timeout(void *arg) {
       }
 
       char id[40];
-      strcpy(&id, earliest->id);
+      strcpy(id, earliest->id);
       pid_t client_pid = earliest->client_pid;
 
       pthread_mutex_unlock(&dc->lock);

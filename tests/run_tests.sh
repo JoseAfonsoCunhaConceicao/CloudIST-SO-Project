@@ -47,7 +47,7 @@ fi
 start_cloudist() {
   local servers="$1" ram="$2" disk="$3" cpu="$4" max_clients="$5" reg_fifo="$6" log_file="$7"
   rm -rf /tmp/CloudIST
-  ./cloudIst/cloudIST "$servers" "$ram" "$disk" "$cpu" 2 "$max_clients" "$reg_fifo" >"$log_file" 2>&1 &
+  ./Base_servidor/cloudIst/cloudIST "$servers" "$ram" "$disk" "$cpu" 2 "$max_clients" "$reg_fifo" >"$log_file" 2>&1 &
   server_pid=$!
   for _ in $(seq 1 50); do
     if [[ -p "$reg_fifo" ]]; then

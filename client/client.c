@@ -13,8 +13,10 @@
 static volatile sig_atomic_t timeout_received = 0;
 
 /**
- * Auxiliar function to handle the signal sent to kill the
- * @param sig
+ * Signal handler for SIGUSR1. Sets the timeout flag so the main loop
+ * prints an error to stderr and disconnects safely outside signal context.
+ *
+ * @param sig Received signal number.
  */
 static void sig_handler(int sig) {
     if (sig == SIGUSR1) {

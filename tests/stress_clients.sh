@@ -51,7 +51,7 @@ srv_log="$tmpdir/server.log"
 
 rm -rf /tmp/CloudIST
 # Give generous per-server resources so reservations don't block on capacity
-./cloudIst/cloudIST "$NUM_SERVERS" 64 128 32 4 "$MAX_CLIENTS" "$reg_fifo" >"$srv_log" 2>&1 &
+./Base_servidor/cloudIst/cloudIST "$NUM_SERVERS" 64 128 32 4 "$MAX_CLIENTS" "$reg_fifo" >"$srv_log" 2>&1 &
 server_pid=$!
 
 for _ in $(seq 1 50); do

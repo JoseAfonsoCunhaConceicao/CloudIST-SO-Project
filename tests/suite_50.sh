@@ -97,7 +97,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 cd "$repo_root"
 
-if ! make >/dev/null; then
+if ! (make -C Base_servidor/cloudIst >/dev/null && make -C client >/dev/null); then
   echo "FATAL: make falhou" >&2
   exit 1
 fi
@@ -163,7 +163,7 @@ start_server() {
   stop_server
   rm -rf /tmp/CloudIST
   rm -f "$reg"
-  stdbuf -oL -eL ./cloudIst/cloudIST "$s" "$ram" "$disk" "$cpu" "$cores" "$mc" "$reg" >"$log" 2>&1 &
+  stdbuf -oL -eL ./Base_servidor/cloudIst/cloudIST "$s" "$ram" "$disk" "$cpu" "$cores" "$mc" "$reg" >"$log" 2>&1 &
   server_pid=$!
   for _ in $(seq 1 60); do
     [[ -p "$reg" ]] && return 0
@@ -244,16 +244,16 @@ run_test() {
 # ==============================================================================
 
 t01_server_bad_argc() {
-  ! ./cloudIst/cloudIST 1 4 10 4 4 >/dev/null 2>&1 &&
-  ! ./cloudIst/cloudIST 1 4 10 4 4 2 "$tmpdir/r01" extra >/dev/null 2>&1
+  ! ./Base_servidor/cloudIst/cloudIST 1 4 10 4 4 >/dev/null 2>&1 &&
+  ! ./Base_servidor/cloudIst/cloudIST 1 4 10 4 4 2 "$tmpdir/r01" extra >/dev/null 2>&1
 }
 
 t02_server_bad_values() {
-  ! ./cloudIst/cloudIST 0 4 10 4 4 2 "$tmpdir/r02a" >/dev/null 2>&1 &&
-  ! ./cloudIst/cloudIST 1 4 10 4 0 2 "$tmpdir/r02b" >/dev/null 2>&1 &&
-  ! ./cloudIst/cloudIST 1 4 10 4 4 0 "$tmpdir/r02c" >/dev/null 2>&1 &&
-  ! ./cloudIst/cloudIST 1 4 10 0 4 2 "$tmpdir/r02d" >/dev/null 2>&1 &&
-  ! ./cloudIst/cloudIST 1 0 10 4 4 2 "$tmpdir/r02e" >/dev/null 2>&1
+  ! ./Base_servidor/cloudIst/cloudIST 0 4 10 4 4 2 "$tmpdir/r02a" >/dev/null 2>&1 &&
+  ! ./Base_servidor/cloudIst/cloudIST 1 4 10 4 0 2 "$tmpdir/r02b" >/dev/null 2>&1 &&
+  ! ./Base_servidor/cloudIst/cloudIST 1 4 10 4 4 0 "$tmpdir/r02c" >/dev/null 2>&1 &&
+  ! ./Base_servidor/cloudIst/cloudIST 1 4 10 0 4 2 "$tmpdir/r02d" >/dev/null 2>&1 &&
+  ! ./Base_servidor/cloudIst/cloudIST 1 0 10 4 4 2 "$tmpdir/r02e" >/dev/null 2>&1
 }
 
 t03_client_bad_argc() {
