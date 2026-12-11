@@ -1,16 +1,18 @@
 #include "worker.h"
 
-#include <stdlib.h>
+#include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
+
+#include "../common/filesystem.h"
 
 int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
     char msg[MAX_STRING_SIZE + 2 * (MAX_PATH_SIZE + sizeof(size_t)) + sizeof(double)];
 
     // Read serialized VMType payload (excluding OP_CODE)
-    if (read(req_fd, msg, sizeof(msg)) == -1) {
-        perror("read");
+    if (read_all(req_fd, msg, sizeof(msg)) != 1) {
+        perror("read_all");
         return 1;
     }
 
@@ -30,21 +32,21 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
 
     char result = (res == 0) ? 0 : 1;
 
-    if (write(resp_fd, &result, sizeof(char)) == -1) {
-        perror("write");
+    if (write_all(resp_fd, &result, sizeof(char)) != 1) {
+        perror("write_all");
         return 1;
     }
 
     return 0;
 }
 
-int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid, int *has_reserved) {
+int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, unsigned int client_id, pid_t client_pid, int *has_reserved) {
     char msg[MAX_STRING_SIZE + sizeof(size_t) + sizeof(unsigned int)];
     memset(msg, 0, sizeof(msg));
 
     // Read reservation header (reservation ID + items_count + timeout)
-    if (read(req_fd, msg, sizeof(msg)) == -1) {
-        perror("read");
+    if (read_all(req_fd, msg, sizeof(msg)) != 1) {
+        perror("read_all");
         return 1;
     }
 
@@ -62,8 +64,8 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid, in
 
     // Read all reservation items payload
     char items_req[res_req.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
-    if (read(req_fd, items_req, sizeof(items_req)) == -1) {
-        perror("read");
+    if (read_all(req_fd, items_req, sizeof(items_req)) != 1) {
+        perror("read_all");
         return 1;
     }
 
@@ -78,6 +80,7 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid, in
         off_set += sizeof(size_t);
     }
     res_req.client_pid = client_pid;
+    res_req.client_id = (int) client_id;
 
     int res = 1;
     if (!(*has_reserved)) {
@@ -90,8 +93,8 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid, in
 
     char result = (res == 0) ? 0 : 1;
 
-    if (write(resp_fd, &result, sizeof(char)) == -1) {
-        perror("write");
+    if (write_all(resp_fd, &result, sizeof(char)) != 1) {
+        perror("write_all");
         return 1;
     }
 
@@ -104,8 +107,8 @@ int handle_exe(DataCenter* dc, int req_fd, int resp_fd) {
     memset(reservation_id, 0, MAX_STRING_SIZE);
 
     // Read 40-byte reservation ID from request FIFO
-    if (read(req_fd, reservation_id, sizeof(reservation_id)) == -1) {
-        perror("read");
+    if (read_all(req_fd, reservation_id, sizeof(reservation_id)) != 1) {
+        perror("read_all");
         return 1;
     }
 
@@ -116,8 +119,8 @@ int handle_exe(DataCenter* dc, int req_fd, int resp_fd) {
 
     char result = (res == 0) ? 0 : 1;
 
-    if (write(resp_fd, &result, sizeof(char)) == -1) {
-        perror("write");
+    if (write_all(resp_fd, &result, sizeof(char)) != 1) {
+        perror("write_all");
         return 1;
     }
 
@@ -142,27 +145,25 @@ int handle_list(DataCenter* dc, int resp_fd) {
     msg[0] = 0;
     memcpy(msg + 1, &num_vms, sizeof(size_t));
 
-    // Send response header (0 = success, total VM count)
-    if (write(resp_fd, msg, sizeof(msg)) == -1) {
-        perror("write");
-        pthread_mutex_unlock(&dc->lock);
-        return 1;
-    }
-
+    
     if (num_vms == 0) {
         pthread_mutex_unlock(&dc->lock);
+        if (write_all(resp_fd, msg, sizeof(msg)) != 1) {
+            perror("write_all");
+            return 1;
+        }
         return 0;
     }
-
+    
     char vms_info[num_vms * (MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + 1)];
-
+    
     // Serialize all VM entries into a contiguous buffer
     size_t off_set = 0;
     for (size_t idx = 0; idx < num_servers; idx++) {
         size_t num_server_vms = dc->servers[idx].num_hosted_vms;
         for (size_t server_idx = 0; server_idx < num_server_vms; server_idx++) {
             VM* vm = dc->servers[idx].hosted_vms[server_idx];
-
+            
             strncpy(vms_info + off_set, vm->id, MAX_VM_ID_STRING);
             off_set += MAX_VM_ID_STRING;
             strncpy(vms_info + off_set, vm->type->id, MAX_STRING_SIZE);
@@ -174,14 +175,20 @@ int handle_list(DataCenter* dc, int resp_fd) {
             vms_info[off_set++] = (char) vm->state;
         }
     }
+    
+    pthread_mutex_unlock(&dc->lock);
 
-    if (write(resp_fd, vms_info, sizeof(vms_info)) == -1) {
-        perror("write");
-        pthread_mutex_unlock(&dc->lock);
+    // Send response header (0 = success, total VM count)
+    if (write_all(resp_fd, msg, sizeof(msg)) != 1) {
+        perror("write_all");
+        return 1;
+    }
+    
+    if (write_all(resp_fd, vms_info, sizeof(vms_info)) != 1) {
+        perror("write_all");
         return 1;
     }
 
-    pthread_mutex_unlock(&dc->lock);
 
     return 0;
 }
@@ -223,10 +230,11 @@ void* worker_thread(void* arg) {
         memcpy(resp + 1 + 2 * sizeof(size_t), &args->dc->servers[0].total.disk, sizeof(size_t));
         memcpy(resp + 1 + 3 * sizeof(size_t), &args->dc->servers[0].total.cpu, sizeof(double));
 
-        if (write(resp_fd, resp, sizeof(resp)) == -1) {
+        if (write_all(resp_fd, resp, sizeof(resp)) != 1) {
             close(resp_fd);
             close(req_fd);
-            perror("write");
+            perror("write_all");
+            continue;
         }
 
         // Session loop: process client commands until DISCONNECT or EOF
@@ -240,7 +248,7 @@ void* worker_thread(void* arg) {
                     break;
                 }
             } else if (op_code == RESERVE) {
-                if (handle_reserve(args->dc, req_fd, resp_fd, req.client_pid, &has_reserved) == 1) {
+                if (handle_reserve(args->dc, req_fd, resp_fd, req.client_id, req.client_pid, &has_reserved) == 1) {
                     break;
                 }
             } else if (op_code == EXE) {
@@ -261,7 +269,6 @@ void* worker_thread(void* arg) {
 
         // Close session FIFOs before picking up the next client
         if (close(resp_fd) == -1) {
-                close(req_fd);
                 perror("close");
             }
             

@@ -33,7 +33,7 @@ typedef struct VM {
   Server *server; // Server where the VM is placed.
   pid_t pid;      // PID of executable file.
   VMState state;  // State of the VM.
-  int client_id;  //TODO use this in the List operation
+  int client_id;  
 } VM;
 
 typedef struct Server {
@@ -50,6 +50,7 @@ typedef struct Server {
 typedef enum {
     RES_STATE_PENDING,   // Reserved via 'R', waiting for 'A'
     RES_STATE_RUNNING,   // 'A' was called
+    RES_STATE_TERMINATING,  // Timeout exceeded, SIGTERM sent, waiting up to 2s before SIGKILL
     RES_STATE_FINISHED   // All VMs in this reservation have terminated
 } ReservationState;
 
@@ -72,6 +73,7 @@ typedef struct Reservation {
     size_t running_vms;                           
     ReservationState state;                         // State of the reservation.
 
+    int client_id;
     pid_t client_pid;                               // Id of the child process that handles the reservation
     unsigned int timeout;                           // Max time that the vms, associated with the reserve, can execute in.
 

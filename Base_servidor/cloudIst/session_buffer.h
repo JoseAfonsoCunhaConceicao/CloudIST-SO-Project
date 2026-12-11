@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <pthread.h>
+#include <sys/types.h>
 
 #include "../common/constants.h"
 

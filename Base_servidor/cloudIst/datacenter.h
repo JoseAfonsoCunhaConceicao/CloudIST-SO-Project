@@ -28,7 +28,7 @@ typedef struct DataCenter {
 
     size_t local_cores;
 
-    pthread_cond_t timeout;
+    pthread_cond_t reached_timeout;
     pthread_t timeout_tid;
 
 } DataCenter;

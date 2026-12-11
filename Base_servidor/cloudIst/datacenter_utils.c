@@ -9,6 +9,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <signal.h>
 
 VMType *VMType_exists(DataCenter *dc, const char* type_id){
 	for(size_t i = 0; i < dc->num_vm_types; i++){
@@ -37,13 +38,6 @@ static int reservation_exists(DataCenter *dc, const char* reservation_id){
 	}
 	return 0;
 }
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdbool.h>
-#include <pthread.h>
-#include <math.h>
 
 int reservation_validate(DataCenter *dc, Reservation *reservation) {
 	pthread_mutex_lock(&dc->lock);
@@ -156,6 +150,7 @@ static int reservation_apply(DataCenter *dc, Reservation *reservation){
 			new_vm->type = item->vm_type;
 			new_vm->server = server;
 			new_vm->state = VM_STATE_RESERVED;
+			new_vm->client_id = reservation->client_id;
 
 			resources_sub(&server->available, item->vm_type->required);
 
@@ -202,7 +197,7 @@ int reservation_try_apply(DataCenter *dc, Reservation *reservation) {
 		VMType *vm_type = item->vm_type;
 		size_t server_idx = item->server_id-1;
 
-		if ((saved_num_hosted_vms[server_idx] + item->amount) >= MAX_HOSTED_VMS) {
+		if ((saved_num_hosted_vms[server_idx] + item->amount) > MAX_HOSTED_VMS) {
 			pthread_mutex_unlock(&dc->lock);
 			return 1;
 	  	}
@@ -277,9 +272,17 @@ void vm_destroy(DataCenter *dc, pid_t term_vm) {
 			reservation->vms[k] = NULL;
 			reservation->running_vms--;
 
-			if(reservation->running_vms == 0)
+			if(reservation->running_vms == 0) {
+				// If reservation exited after SIGTERM (before SIGKILL), notify client immediately and wake timeout thread
+				if (reservation->state == RES_STATE_TERMINATING) {
+					kill(reservation->client_pid, SIGUSR1);
+					pthread_cond_signal(&dc->reached_timeout);
+					reservation->state = RES_STATE_FINISHED;
+				}
+				
 				reservation_destroy(dc, reservation);
-
+			}
+			
 			break;
 		}
 		if (vm_to_destroy != NULL)
@@ -389,24 +392,6 @@ int vm_prepare_directory(const char *reservation_id, VM *vm, char *vm_dir, size_
 	return 0;
 }
 
-// // CPULIMIT = 100 * VM vCPUs * local cores selected for CloudIST
-// //            / (vCPUs per server * number of servers)
-// // May exceed 100; its maximum is 100 * local cores.
-// static long vm_cpu_limit(DataCenter *dc, VMType *type) {
-// 	double limit = 100.0 * type->required.cpu * (double) dc->local_cores
-// 	               / (dc->servers[0].total.cpu * (double) dc->num_servers);
-// 	long max_limit = 100 * (long) dc->local_cores;
-// 	long rounded = lround(limit);
-
-// 	if (rounded < 1)
-// 		return 1;
-
-// 	if (rounded > max_limit)
-// 		return max_limit;
-
-// 	return rounded;
-// }
-
 //void spawn_vm_child(DataCenter *dc, VM *vm, const char *vm_dir) {
 void spawn_vm_child(VM *vm, const char *vm_dir) {
 	// RAM
@@ -445,16 +430,6 @@ void spawn_vm_child(VM *vm, const char *vm_dir) {
 		_exit(1);
 	}
 	close(null_fd);
-
-	// execlp("cpulimit",
-	// 				"cpulimit",
-	// 				"-q",                 // Mute messages like "process XXXX detected/dead!".
-	// 				"-f",                 // Makes cpu limit run on the foreground.
-	// 				"-l", cpu_limit_str,
-	// 				"--",
-	// 				exec_path,
-	// 				NULL);
-	// failed to exec
 
 	execl(exec_path, exec_path, NULL);
 	fprintf(stderr, "Failed to exec for VM %s.\n", vm->id);
@@ -524,6 +499,7 @@ const char *res_state_to_string(ReservationState state) {
     switch (state) {
 			case RES_STATE_PENDING:  return "PENDING";
 			case RES_STATE_RUNNING:  return "RUNNING";
+			case RES_STATE_TERMINATING: return "TERMINATING";
 			case RES_STATE_FINISHED: return "FINISHED";
 			default:                 return "UNKNOWN";
     }
