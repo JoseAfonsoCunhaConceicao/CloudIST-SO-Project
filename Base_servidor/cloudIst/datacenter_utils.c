@@ -275,7 +275,8 @@ void vm_destroy(DataCenter *dc, pid_t term_vm) {
 			if(reservation->running_vms == 0) {
 				// If reservation exited after SIGTERM (before SIGKILL), notify client immediately and wake timeout thread
 				if (reservation->state == RES_STATE_TERMINATING) {
-					kill(reservation->client_pid, SIGUSR1);
+					if (reservation->client_pid > 0)
+						kill(reservation->client_pid, SIGUSR1);
 					pthread_cond_signal(&dc->reached_timeout);
 					reservation->state = RES_STATE_FINISHED;
 				}

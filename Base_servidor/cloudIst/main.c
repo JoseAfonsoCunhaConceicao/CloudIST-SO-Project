@@ -20,23 +20,19 @@ int main(int argc, char **argv){
     // Ignore SIGPIPE so abrupt client disconnects return EPIPE instead of crashing the server
     signal(SIGPIPE, SIG_IGN);
     
-    DataCenter dc;
-    if(datacenter_init(&dc)) {
-        return 1;
-    }
     
     int buffer_initialized = 0;
     SessionBuffer buffer = {0};
     int reg_fd = -1;
-
+    
     pthread_t* workers = NULL;
-
+    
     int result = 1;
     if (argc != 8 ) {
         fprintf(stderr, "Usage: %s <servers> <ram> <disk> <cpus> <num_cores> <max_clients> <register_fifo_path>\n", argv[0]);
-        goto cleanup;
-     }
-
+        return result;
+    }
+    
     size_t servers;
     size_t ram;
     size_t disk;
@@ -44,34 +40,37 @@ int main(int argc, char **argv){
     size_t num_cores;
     size_t max_clients;
     char * register_fifo_path;
-
+    
     if (parse_size_t_arg(argv[1], &servers) != 0 ||
-            parse_size_t_arg(argv[2], &ram) != 0 ||
-            parse_size_t_arg(argv[3], &disk) != 0 ||
-            parse_double_arg(argv[4], &cpu) != 0 ||
-            parse_size_t_arg(argv[5], &num_cores) != 0 ||
-            parse_size_t_arg(argv[6], &max_clients) != 0 ||
-            num_cores == 0 || max_clients == 0) {
+    parse_size_t_arg(argv[2], &ram) != 0 ||
+    parse_size_t_arg(argv[3], &disk) != 0 ||
+    parse_double_arg(argv[4], &cpu) != 0 ||
+    parse_size_t_arg(argv[5], &num_cores) != 0 ||
+    parse_size_t_arg(argv[6], &max_clients) != 0 ||
+    num_cores == 0 || max_clients == 0) {
         fprintf(stderr, "Invalid command line arguments.\n");
-        result = 1;
-        goto cleanup;
+        return result = 1;
     }
-
+    
     register_fifo_path = argv[7];
-
+    
     unlink(register_fifo_path);
     if (mkfifo(register_fifo_path, 0666) == -1) {
         perror("mkfifo");
-        result = 1;
-        goto cleanup;
+        return result;
     }
-
+    
     Resources resources = {
-    .ram = ram,
-    .disk = disk,
-    .cpu = cpu
+        .ram = ram,
+        .disk = disk,
+        .cpu = cpu
     };
 
+    DataCenter dc;
+    if(datacenter_init(&dc)) {
+        return result;
+    }
+    
     if (datacenter_setup(&dc, servers, &resources, num_cores) != 0) {
         fprintf(stderr, "Failed to configure Data Center.\n");
         goto cleanup;

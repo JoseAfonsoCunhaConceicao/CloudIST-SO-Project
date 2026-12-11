@@ -106,7 +106,8 @@ void * datacenter_timeout(void *arg) {
         }
 
         earliest->state = RES_STATE_FINISHED;
-        kill(earliest->client_pid, SIGUSR1);
+        if (earliest->client_pid > 0)
+          kill(earliest->client_pid, SIGUSR1);
       }
     }
   }

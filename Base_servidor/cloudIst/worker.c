@@ -20,9 +20,9 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
     VMType vm_type;
     memset(&vm_type, 0, sizeof(vm_type));
 
-    strncpy(vm_type.id, msg, MAX_STRING_SIZE);
-    strncpy(vm_type.input_folder, msg + MAX_STRING_SIZE, MAX_PATH_SIZE);
-    strncpy(vm_type.exec_path, msg + MAX_STRING_SIZE + MAX_PATH_SIZE, MAX_PATH_SIZE);
+    strncpy(vm_type.id, msg, MAX_STRING_SIZE - 1);
+    strncpy(vm_type.input_folder, msg + MAX_STRING_SIZE, MAX_PATH_SIZE - 1);
+    strncpy(vm_type.exec_path, msg + MAX_STRING_SIZE + MAX_PATH_SIZE, MAX_PATH_SIZE - 1);
     memcpy(&vm_type.required.ram, msg + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE, sizeof(size_t));
     memcpy(&vm_type.required.disk, msg + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + sizeof(size_t), sizeof(size_t));
     memcpy(&vm_type.required.cpu, msg + MAX_STRING_SIZE + 2 * (MAX_PATH_SIZE + sizeof(size_t)), sizeof(double));
@@ -53,17 +53,17 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, unsigned int client_
     Reservation res_req;
     memset(&res_req, 0, sizeof(res_req));
 
-    strncpy(res_req.id, msg, MAX_STRING_SIZE);
+    strncpy(res_req.id, msg, MAX_STRING_SIZE - 1);
     memcpy(&res_req.items_count, msg + MAX_STRING_SIZE, sizeof(size_t));
 
-    if (res_req.items_count > MAX_RESERVATIONS_ITEMS) {
+    if (res_req.items_count > MAX_RESERVATIONS_ITEMS || res_req.items_count == 0) {
         return 1;
     }
 
     memcpy(&res_req.timeout, msg + MAX_STRING_SIZE + sizeof(size_t), sizeof(unsigned int));
 
     // Read all reservation items payload
-    char items_req[res_req.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
+    char items_req[MAX_RESERVATIONS_ITEMS * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
     if (read_all(req_fd, items_req, sizeof(items_req)) != 1) {
         perror("read_all");
         return 1;
@@ -72,7 +72,7 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, unsigned int client_
     // Deserialize each reservation item using a running byte offset
     size_t off_set = 0;
     for (size_t i = 0; i < res_req.items_count; i++) {
-        strncpy(res_req.items[i].vm_type_id, items_req + off_set, MAX_STRING_SIZE);
+        strncpy(res_req.items[i].vm_type_id, items_req + off_set, MAX_STRING_SIZE - 1);
         off_set += MAX_STRING_SIZE;
         memcpy(&res_req.items[i].amount, items_req + off_set, sizeof(size_t));
         off_set += sizeof(size_t);
@@ -209,12 +209,12 @@ void* worker_thread(void* arg) {
         }
 
         // Open response pipe first (O_WRONLY) then request pipe (O_RDONLY) to avoid deadlock
-        if ((resp_fd = open(req.resp_pipe, O_WRONLY)) == -1) {
+        if ((resp_fd = open(req.resp_pipe, O_WRONLY | O_CLOEXEC)) == -1) {
             perror("open");
             continue;
         }
 
-        if ((req_fd = open(req.req_pipe, O_RDONLY)) == -1) {
+        if ((req_fd = open(req.req_pipe, O_RDONLY | O_CLOEXEC)) == -1) {
             close(resp_fd);
             perror("open");
             continue;

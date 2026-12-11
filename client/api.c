@@ -61,6 +61,15 @@ void print_vm(char * vm_id, char * vm_type_id, size_t server_id, char vm_state) 
  */
 int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char const* server_pipe_path, unsigned int client_id) {
 
+    if (req_pipe_path == NULL || resp_pipe_path == NULL || server_pipe_path == NULL)
+        return 1;
+
+    if (req_pipe_path[0] == '\0' || resp_pipe_path[0] == '\0' || server_pipe_path[0] == '\0')
+        return 1;
+
+    if (strlen(req_pipe_path) >= MAX_PIPE_PATH_LENGTH || strlen(resp_pipe_path) >= MAX_PIPE_PATH_LENGTH)
+        return 1;
+
     unlink(req_pipe_path);
     if (mkfifo(req_pipe_path, 0666) == -1) {
         return 1;
@@ -153,7 +162,13 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
  *
  * @return 0 on success, 1 if writing, closing, or unlinking fails.
  */
-int cloudIst_disconnect(void){
+int cloudIst_disconnect(void) {
+
+    if (req_fd == -1 || resp_fd == -1) {
+        req_fd = -1;
+        resp_fd = -1;
+        return 1;
+    }
 
     char op_code = DISCONNECT;
     // Notify the server of disconnection (no response is expected)
@@ -162,6 +177,8 @@ int cloudIst_disconnect(void){
         close(resp_fd);
         unlink(req_pipe);
         unlink(resp_pipe);
+        req_fd = -1;
+        resp_fd = -1;
         return 1;
     }
     
@@ -169,6 +186,8 @@ int cloudIst_disconnect(void){
     if (close(req_fd) == -1 || close(resp_fd) == -1) {
         unlink(req_pipe);
         unlink(resp_pipe);
+        req_fd = -1;
+        resp_fd = -1;
         return 1;
     }
     
@@ -193,6 +212,9 @@ int cloudIst_disconnect(void){
  * @return 0 on success, 1 on communication error or if the server rejects the definition.
  */
 int cloudIst_define(VMType vm_type) {
+
+    if (req_fd == -1 || resp_fd == -1)
+        return 1;
 
     char msg[1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
 
@@ -233,7 +255,10 @@ int cloudIst_define(VMType vm_type) {
  */
 int cloudIst_reserve(Reservation reservation) {
 
-    if (reservation.items_count > MAX_RESERVATIONS_ITEMS) {
+    if (req_fd == -1 || resp_fd == -1)
+        return 1;
+
+    if (reservation.items_count > MAX_RESERVATIONS_ITEMS || reservation.items_count == 0) {
         return 1;
     }
     
@@ -284,6 +309,9 @@ int cloudIst_reserve(Reservation reservation) {
  */
 int cloudIst_run(char *reservation_id) {
 
+    if (req_fd == -1 || resp_fd == -1 || reservation_id == NULL)
+        return 1;
+
     char msg[1 + MAX_STRING_SIZE];
 
     // Serialize EXE request (OP_CODE + 40-byte reservation ID)
@@ -315,6 +343,9 @@ int cloudIst_run(char *reservation_id) {
  * @return 0 on success, 1 on communication error or server failure.
  */
 int cloudIst_list_vms() {
+
+    if (req_fd == -1 || resp_fd == -1)
+        return 1;
     
     char msg = LIST;
 
