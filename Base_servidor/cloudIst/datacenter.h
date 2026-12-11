@@ -44,8 +44,17 @@ void datacenter_printf(const char *format, ...)
     __attribute__((format(printf, 1, 2)));
 
 /**
- * Monitors running reservations, terminates expired VMs (SIGTERM -> 2s -> SIGKILL),
- * and notifies the client via SIGUSR1.
+ * Event-driven timeout monitor thread (no polling or sleep).
+ *
+ * Uses pthread_cond_timedwait on dc->reached_timeout to sleep until the
+ * earliest reservation deadline:
+ * - Phase 1 (RES_STATE_RUNNING expired): sends SIGTERM to running VMs,
+ *   transitions to RES_STATE_TERMINATING, and sets deadline to now + 2s.
+ * - Phase 2 (RES_STATE_TERMINATING expired): sends SIGKILL to surviving VMs,
+ *   marks RES_STATE_FINISHED, and notifies the client with SIGUSR1.
+ *
+ * @param arg Pointer to the DataCenter.
+ * @return NULL on shutdown.
  */
 void *datacenter_timeout(void *arg);
 
@@ -135,8 +144,8 @@ void datacenter_wait(unsigned int delay_ms);
  * Running reservations are left untouched.
  *
  * @param dc Pointer to a Data Center.
- * @param client_pid Process ID of the client whose pending reservations will be removed.
+ * @param client_id Logical session ID of the client whose pending reservations will be removed.
  */
-void datacenter_cleanup_pending_reservations(DataCenter *dc, pid_t client_pid);
+void datacenter_cleanup_pending_reservations(DataCenter *dc, unsigned int client_id);
 
 #endif // DATACENTER__H

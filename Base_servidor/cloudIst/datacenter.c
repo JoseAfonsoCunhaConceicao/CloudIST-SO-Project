@@ -106,7 +106,8 @@ void * datacenter_timeout(void *arg) {
         }
 
         earliest->state = RES_STATE_FINISHED;
-        kill(earliest->client_pid, SIGUSR1);
+        if (earliest->client_pid > 0)
+          kill(earliest->client_pid, SIGUSR1);
       }
     }
   }
@@ -432,14 +433,14 @@ void datacenter_wait(unsigned int delay_ms){
   nanosleep(&delay, NULL);
 }
 
-void datacenter_cleanup_pending_reservations(DataCenter *dc, pid_t client_pid) {
+void datacenter_cleanup_pending_reservations(DataCenter *dc, unsigned int client_id) {
   pthread_mutex_lock(&dc->lock);
 
   size_t i = dc->num_reservations;
   while (i > 0) {
     i--;
     Reservation *res = &dc->reservations[i];
-    if (res->state == RES_STATE_PENDING && res->client_pid == client_pid) {
+    if (res->state == RES_STATE_PENDING && res->client_id == (int) client_id) {
       for (size_t k = 0; k < res->num_vms; k++) {
         VM *vm = res->vms[k];
         if (vm == NULL) continue;

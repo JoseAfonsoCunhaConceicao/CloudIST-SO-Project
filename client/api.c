@@ -4,7 +4,6 @@
 #include <sys/stat.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <stdint.h>
 #include <time.h>
 
 #include "filesystem.h"
@@ -53,13 +52,22 @@ void print_vm(char * vm_id, char * vm_type_id, size_t server_id, char vm_state) 
  *
  * 1. Creates the client's request and response FIFOs (unlinking any stale ones).
  * 2. Sends a CONNECT request (OP_CODE = 1) to the server's registration FIFO
- *    containing both client FIFO paths (40 bytes each) and the client_id.
+ *    containing both client FIFO paths (40 bytes each), client_id, and client PID.
  * 3. Opens the session FIFOs (response for reading, request for writing) and
  *    reads the server's reply with the DataCenter specifications.
  *
  * @return 0 on success, 1 on error or if the server rejects the connection.
  */
 int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char const* server_pipe_path, unsigned int client_id) {
+
+    if (req_pipe_path == NULL || resp_pipe_path == NULL || server_pipe_path == NULL)
+        return 1;
+
+    if (req_pipe_path[0] == '\0' || resp_pipe_path[0] == '\0' || server_pipe_path[0] == '\0')
+        return 1;
+
+    if (strlen(req_pipe_path) >= MAX_PIPE_PATH_LENGTH || strlen(resp_pipe_path) >= MAX_PIPE_PATH_LENGTH || strcmp(req_pipe_path, resp_pipe_path) == 0)
+        return 1;
 
     unlink(req_pipe_path);
     if (mkfifo(req_pipe_path, 0666) == -1) {
@@ -69,6 +77,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
     unlink(resp_pipe_path);
     if (mkfifo(resp_pipe_path, 0666) == -1) {
+        unlink(req_pipe_path);
         return 1;
     }
     strncpy(resp_pipe, resp_pipe_path, 39);
@@ -153,7 +162,13 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
  *
  * @return 0 on success, 1 if writing, closing, or unlinking fails.
  */
-int cloudIst_disconnect(void){
+int cloudIst_disconnect(void) {
+
+    if (req_fd == -1 || resp_fd == -1) {
+        req_fd = -1;
+        resp_fd = -1;
+        return 1;
+    }
 
     char op_code = DISCONNECT;
     // Notify the server of disconnection (no response is expected)
@@ -162,6 +177,8 @@ int cloudIst_disconnect(void){
         close(resp_fd);
         unlink(req_pipe);
         unlink(resp_pipe);
+        req_fd = -1;
+        resp_fd = -1;
         return 1;
     }
     
@@ -169,6 +186,8 @@ int cloudIst_disconnect(void){
     if (close(req_fd) == -1 || close(resp_fd) == -1) {
         unlink(req_pipe);
         unlink(resp_pipe);
+        req_fd = -1;
+        resp_fd = -1;
         return 1;
     }
     
@@ -193,6 +212,9 @@ int cloudIst_disconnect(void){
  * @return 0 on success, 1 on communication error or if the server rejects the definition.
  */
 int cloudIst_define(VMType vm_type) {
+
+    if (req_fd == -1 || resp_fd == -1)
+        return 1;
 
     char msg[1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t) + sizeof(double)];
 
@@ -224,7 +246,7 @@ int cloudIst_define(VMType vm_type) {
 /**
  * Sends a RESERVE request (OP_CODE = 4) to create a VM reservation on the server.
  *
- * Validates the item count, serializes the reservation header and all items
+ * Validates the item count, serializes the reservation header (ID, count, timeout) and items
  * sequentially into a byte buffer, writes it to the request FIFO, and waits
  * for a 1-byte result code on the response FIFO.
  *
@@ -233,7 +255,10 @@ int cloudIst_define(VMType vm_type) {
  */
 int cloudIst_reserve(Reservation reservation) {
 
-    if (reservation.items_count > MAX_RESERVATIONS_ITEMS) {
+    if (req_fd == -1 || resp_fd == -1)
+        return 1;
+
+    if (reservation.items_count > MAX_RESERVATIONS_ITEMS || reservation.items_count == 0) {
         return 1;
     }
     
@@ -284,6 +309,9 @@ int cloudIst_reserve(Reservation reservation) {
  */
 int cloudIst_run(char *reservation_id) {
 
+    if (req_fd == -1 || resp_fd == -1 || reservation_id == NULL)
+        return 1;
+
     char msg[1 + MAX_STRING_SIZE];
 
     // Serialize EXE request (OP_CODE + 40-byte reservation ID)
@@ -315,6 +343,9 @@ int cloudIst_run(char *reservation_id) {
  * @return 0 on success, 1 on communication error or server failure.
  */
 int cloudIst_list_vms() {
+
+    if (req_fd == -1 || resp_fd == -1)
+        return 1;
     
     char msg = LIST;
 
@@ -373,7 +404,13 @@ int cloudIst_list_vms() {
     return 0;
 }
 
-
+/**
+ * Dispatches a parsed command either to the remote CloudIST server via the
+ * client API or locally (CMD_WAIT / 'E' runs nanosleep on the client side).
+ *
+ * @param cmd Pointer to the parsed command.
+ * @return 0 to continue processing commands, 1 to stop on invalid/EOC.
+ */
 int send_command(ParsedCommand *cmd) {
 
     switch (cmd->type) {

@@ -23,7 +23,7 @@ client: client.c common.h  constants.h filesystem.o parser.o api.o
 
 
 clean:
-	rm -f *.o $(TARGETS) 
+	rm -rf *.o  *.dSYM $(TARGETS) 
 
 format:
 	@which clang-format >/dev/null 2>&1 || echo "Please install clang-format to run this command"

@@ -65,6 +65,8 @@ int main(int argc, char **argv){
         return 1;
     }
 
+    // Register SIGUSR1 handler WITHOUT SA_RESTART (sa_flags = 0) so blocking
+    // syscalls (nanosleep in 'E' or read on input/FIFO) wake up immediately with EINTR.
     struct sigaction sa = {0};
     sa.sa_flags = 0;
     sa.sa_handler = sig_handler;
@@ -80,14 +82,22 @@ int main(int argc, char **argv){
     if (cloudIst_disconnect() != 0)
         ret = 1;
     
-    if (close(input_fd) == -1) {
-        perror("Error closing input file");
-        return 1;
+    if (input_fd != STDIN_FILENO) {
+        if (close(input_fd) == -1) {
+            perror("Error closing input file");
+            return 1;
+        }
     }
 
     return ret;
 }
 
+/**
+ * Reads, parses, and dispatches commands from fd (either .conf file or stdin)
+ * until EOF, 'Q' (EOC), or asynchronous SIGUSR1 timeout notification.
+ *
+ * @param fd Input file descriptor to read commands from.
+ */
 void run_commands(int fd) {
     
     if (fd == STDIN_FILENO) {
@@ -96,16 +106,16 @@ void run_commands(int fd) {
         }
 
     while (1) {
-        if (fd == STDIN_FILENO) {
-            printf("> ");
-            fflush(stdout);
-        }
-
         // Signal to kill received
         if (timeout_received == 1) {
             fprintf(stderr, "[TIMEOUT]: vms could not finish within the timeout set\n");
             fflush(stderr);
             break;
+        }
+
+        if (fd == STDIN_FILENO) {
+            printf("> ");
+            fflush(stdout);
         }
 
         ParsedCommand cmd = {0};
