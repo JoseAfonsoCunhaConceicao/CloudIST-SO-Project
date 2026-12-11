@@ -142,27 +142,25 @@ int handle_list(DataCenter* dc, int resp_fd) {
     msg[0] = 0;
     memcpy(msg + 1, &num_vms, sizeof(size_t));
 
-    // Send response header (0 = success, total VM count)
-    if (write(resp_fd, msg, sizeof(msg)) == -1) {
-        perror("write");
-        pthread_mutex_unlock(&dc->lock);
-        return 1;
-    }
-
+    
     if (num_vms == 0) {
         pthread_mutex_unlock(&dc->lock);
+        if (write(resp_fd, msg, sizeof(msg)) == -1) {
+            perror("write");
+            return 1;
+        }
         return 0;
     }
-
+    
     char vms_info[num_vms * (MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + 1)];
-
+    
     // Serialize all VM entries into a contiguous buffer
     size_t off_set = 0;
     for (size_t idx = 0; idx < num_servers; idx++) {
         size_t num_server_vms = dc->servers[idx].num_hosted_vms;
         for (size_t server_idx = 0; server_idx < num_server_vms; server_idx++) {
             VM* vm = dc->servers[idx].hosted_vms[server_idx];
-
+            
             strncpy(vms_info + off_set, vm->id, MAX_VM_ID_STRING);
             off_set += MAX_VM_ID_STRING;
             strncpy(vms_info + off_set, vm->type->id, MAX_STRING_SIZE);
@@ -174,14 +172,20 @@ int handle_list(DataCenter* dc, int resp_fd) {
             vms_info[off_set++] = (char) vm->state;
         }
     }
+    
+    pthread_mutex_unlock(&dc->lock);
 
+    // Send response header (0 = success, total VM count)
+    if (write(resp_fd, msg, sizeof(msg)) == -1) {
+        perror("write");
+        return 1;
+    }
+    
     if (write(resp_fd, vms_info, sizeof(vms_info)) == -1) {
         perror("write");
-        pthread_mutex_unlock(&dc->lock);
         return 1;
     }
 
-    pthread_mutex_unlock(&dc->lock);
 
     return 0;
 }
