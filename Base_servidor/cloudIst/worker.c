@@ -1,16 +1,18 @@
 #include "worker.h"
 
-#include <stdlib.h>
+#include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
+
+#include "../common/filesystem.h"
 
 int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
     char msg[MAX_STRING_SIZE + 2 * (MAX_PATH_SIZE + sizeof(size_t)) + sizeof(double)];
 
     // Read serialized VMType payload (excluding OP_CODE)
-    if (read(req_fd, msg, sizeof(msg)) == -1) {
-        perror("read");
+    if (read_all(req_fd, msg, sizeof(msg)) == -1) {
+        perror("read_all");
         return 1;
     }
 
@@ -30,8 +32,8 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd) {
 
     char result = (res == 0) ? 0 : 1;
 
-    if (write(resp_fd, &result, sizeof(char)) == -1) {
-        perror("write");
+    if (write_all(resp_fd, &result, sizeof(char)) == -1) {
+        perror("write_all");
         return 1;
     }
 
@@ -43,8 +45,8 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid, in
     memset(msg, 0, sizeof(msg));
 
     // Read reservation header (reservation ID + items_count + timeout)
-    if (read(req_fd, msg, sizeof(msg)) == -1) {
-        perror("read");
+    if (read_all(req_fd, msg, sizeof(msg)) == -1) {
+        perror("read_all");
         return 1;
     }
 
@@ -62,8 +64,8 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, pid_t client_pid, in
 
     // Read all reservation items payload
     char items_req[res_req.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
-    if (read(req_fd, items_req, sizeof(items_req)) == -1) {
-        perror("read");
+    if (read_all(req_fd, items_req, sizeof(items_req)) == -1) {
+        perror("read_all");
         return 1;
     }
 
@@ -104,8 +106,8 @@ int handle_exe(DataCenter* dc, int req_fd, int resp_fd) {
     memset(reservation_id, 0, MAX_STRING_SIZE);
 
     // Read 40-byte reservation ID from request FIFO
-    if (read(req_fd, reservation_id, sizeof(reservation_id)) == -1) {
-        perror("read");
+    if (read_all(req_fd, reservation_id, sizeof(reservation_id)) == -1) {
+        perror("read_all");
         return 1;
     }
 

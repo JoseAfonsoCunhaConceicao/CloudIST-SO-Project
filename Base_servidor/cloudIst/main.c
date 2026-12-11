@@ -25,7 +25,7 @@ int main(int argc, char **argv){
        return 1;
     }
 
-    pthread_t* workers;
+    pthread_t* workers = NULL;
 
     int result = 1;
     if (argc != 8 ) {
@@ -104,8 +104,8 @@ int main(int argc, char **argv){
     while (1) {
         char msg[1 + 2 * MAX_STRING_SIZE + sizeof(unsigned int) + sizeof(pid_t)];
         ssize_t read_bytes;
-        if ((read_bytes = read(reg_fd, msg, sizeof(msg))) == -1) {
-            perror("read");
+        if ((read_bytes = read_all(reg_fd, msg, sizeof(msg))) == -1) {
+            perror("read_all");
             result = 1;
             goto cleanup;
         }

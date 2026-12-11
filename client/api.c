@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "filesystem.h"
 #include "api.h"
 #include "parser.h"
 
@@ -90,7 +91,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     pid_t pid = getpid();
     memcpy(msg + 1 + 2*MAX_STRING_SIZE + sizeof(unsigned int), &pid, sizeof(pid_t));
 
-    if (write(server_fd, msg, sizeof(msg)) == -1) {
+    if (write_all(server_fd, msg, sizeof(msg)) == -1) {
         close(server_fd);
         return 1;
     }
@@ -107,7 +108,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     }
 
     char resp[1 + 3 * sizeof(size_t) + sizeof(double)];
-    if (read(resp_fd, resp, sizeof(resp)) == -1) {
+    if (read_all(resp_fd, resp, sizeof(resp)) == -1) {
         close(resp_fd);
         close(req_fd);
         return 1;
@@ -146,7 +147,7 @@ int cloudIst_disconnect(void){
 
     char op_code = DISCONNECT;
     // Notify the server of disconnection (no response is expected)
-    if (write(req_fd, &op_code, sizeof(char)) == -1) {
+    if (write_all(req_fd, &op_code, sizeof(char)) == -1) {
         close(req_fd);
         close(resp_fd);
         return 1;
@@ -193,13 +194,13 @@ int cloudIst_define(VMType vm_type) {
     memcpy(msg + 1 + MAX_STRING_SIZE + 2 * MAX_PATH_SIZE + 2 * sizeof(size_t), &vm_type.required.cpu, sizeof(double));
 
     // Send serialized DEFINE request to the server
-    if (write(req_fd, msg, sizeof(msg)) == -1) {
+    if (write_all(req_fd, msg, sizeof(msg)) == -1) {
         return 1;
     }
 
     // Wait for 1-byte operation status (0 = success)
     char result;
-    if (read(resp_fd, &result, sizeof(char)) == -1) {
+    if (read_all(resp_fd, &result, sizeof(char)) == -1) {
         return 1;
     }
 
@@ -245,13 +246,13 @@ int cloudIst_reserve(Reservation reservation) {
     }
 
     // Send serialized RESERVE request to the server
-    if (write(req_fd, msg, sizeof(msg)) == -1) {
+    if (write_all(req_fd, msg, sizeof(msg)) == -1) {
         return 1;
     }
 
     // Wait for 1-byte operation status (0 = success)
     char result;
-    if (read(resp_fd, &result, sizeof(char)) == -1) {
+    if (read_all(resp_fd, &result, sizeof(char)) == -1) {
         return 1;
     }
 
@@ -268,7 +269,7 @@ int cloudIst_reserve(Reservation reservation) {
  * @return 0 on success, 1 on communication error or if the server rejects the request.
  */
 int cloudIst_run(char *reservation_id) {
-    //TODO: send run/arranca command to the server (through the request pipe) and wait for the response (through the response pipe)
+
     char msg[1 + MAX_STRING_SIZE];
 
     // Serialize EXE request (OP_CODE + 40-byte reservation ID)
@@ -278,13 +279,13 @@ int cloudIst_run(char *reservation_id) {
     strncpy(msg + 1, reservation_id, MAX_STRING_SIZE - 1);
 
     // Send serialized EXE request to the server
-    if (write(req_fd, msg, sizeof(msg)) == -1) {
+    if (write_all(req_fd, msg, sizeof(msg)) == -1) {
         return 1;
     }
 
     // Wait for 1-byte operation status (0 = success)
     char result;
-    if (read(resp_fd, &result, sizeof(char)) == -1) {
+    if (read_all(resp_fd, &result, sizeof(char)) == -1) {
         return 1;
     }
 
@@ -304,13 +305,13 @@ int cloudIst_list_vms() {
     char msg = LIST;
 
     // Send LIST request (OP_CODE = 6) to the server
-    if (write(req_fd, &msg, sizeof(char)) == -1) {
+    if (write_all(req_fd, &msg, sizeof(char)) == -1) {
         return 1;
     }
 
     // Read response header (1-byte result + num_of_vms)
     char resp[1 + sizeof(size_t)];
-    if (read(resp_fd, resp, sizeof(resp)) == -1) {
+    if (read_all(resp_fd, resp, sizeof(resp)) == -1) {
         return 1;
     }
 
@@ -328,7 +329,7 @@ int cloudIst_list_vms() {
 
     // Read all VM entries in bulk from the response FIFO
     char vms_info[num_of_vms * (MAX_VM_ID_STRING + MAX_STRING_SIZE + sizeof(int) + sizeof(size_t) + sizeof(char))];
-    if (read(resp_fd, vms_info, sizeof(vms_info)) == -1) {
+    if (read_all(resp_fd, vms_info, sizeof(vms_info)) == -1) {
         return -1;
     }
 
