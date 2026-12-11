@@ -62,10 +62,10 @@ void * datacenter_timeout(void *arg) {
       return NULL;
     }
 
-    // Checks for reservations running and copies the reservation that is the earliest in time expiring(more time expiring)
+    // Checks for reservations running and copies the reservation that is the earliest in time expiring
     for (size_t i=0; i<dc->num_reservations; i++) {
       Reservation *res = &dc->reservations[i];
-      if (res->state == RES_STATE_RUNNING) {
+      if (res->state == RES_STATE_RUNNING || res->state == RES_STATE_TERMINATING) {
         if (earliest == NULL || check_timespec(res->expiring_time, earliest->expiring_time)) {
           earliest = res;
         }
@@ -74,7 +74,7 @@ void * datacenter_timeout(void *arg) {
 
     // If expiring time is NULL, no reservation is running and we wait for a reservation to start running
     if (earliest == NULL) {
-      pthread_cond_wait(&dc->timeout, &dc->lock);
+      pthread_cond_wait(&dc->reached_timeout, &dc->lock);
       continue;
     }
 
@@ -83,48 +83,31 @@ void * datacenter_timeout(void *arg) {
     clock_gettime(CLOCK_REALTIME, &now);
 
     if (check_timespec(now, earliest->expiring_time) == 1) {
-      pthread_cond_timedwait(&dc->timeout, &dc->lock, &earliest->expiring_time);
+      pthread_cond_timedwait(&dc->reached_timeout, &dc->lock, &earliest->expiring_time);
     } else {
-      // TIMEOUT has been surpassed therefore calling signal SIGTERM
-      for (size_t i=0; i<earliest->num_vms; i++) {
-        VM *vm = earliest->vms[i];
-        if(vm->state == VM_STATE_RUNNING && vm->pid > 0)
-          kill(vm->pid, SIGTERM);
-      }
-
-      char id[40];
-      strcpy(id, earliest->id);
-      pid_t client_pid = earliest->client_pid;
-
-      pthread_mutex_unlock(&dc->lock);
-      // Wait 2 seconds
-      sleep(2);
-      pthread_mutex_lock(&dc->lock);
-
-      if (!dc->running) {
-        pthread_mutex_unlock(&dc->lock);
-        return NULL;
-      }
-
-      // Verify if the reservation still exists and is running
-      Reservation *target = NULL;
-      for (size_t i = 0; i < dc->num_reservations; i++) {
-        if (strcmp(dc->reservations[i].id, id) == 0) {
-          target = &dc->reservations[i];
-          break;
+      // Phase 1: timeout expired -> send SIGTERM and schedule SIGKILL in 2 seconds
+      if (earliest->state == RES_STATE_RUNNING) {
+        for (size_t idx_vm = 0; idx_vm < earliest->num_vms; idx_vm++) {
+          VM* vm = earliest->vms[idx_vm];
+          if (vm != NULL && earliest->vms[idx_vm]->state == VM_STATE_RUNNING && vm->pid > 0) 
+            kill(vm->pid, SIGTERM);
         }
-      }
-      // If vm is still running after 2 seconds, send signal SIGKILL to kill
-      if (target != NULL && target->state == RES_STATE_RUNNING) {
-        for (size_t i = 0; i < target->num_vms; i++) {
-          VM *vm = target->vms[i];
-          if (vm->state == VM_STATE_RUNNING && vm->pid > 0) {
+
+        earliest->state = RES_STATE_TERMINATING;
+        earliest->expiring_time = now;
+        earliest->expiring_time.tv_sec += 2;
+      
+      // Phase 2: 2s grace period elapsed -> force-kill remaining VMs with SIGKILL and notify client
+      } else if (earliest->state == RES_STATE_TERMINATING) {
+        for (size_t idx_vm = 0; idx_vm < earliest->num_vms; idx_vm++) {
+          VM* vm = earliest->vms[idx_vm];
+          if (vm != NULL && earliest->vms[idx_vm]->state == VM_STATE_RUNNING && vm->pid > 0) 
             kill(vm->pid, SIGKILL);
-          }
         }
-        target->state = RES_STATE_FINISHED;
+
+        earliest->state = RES_STATE_FINISHED;
+        kill(earliest->client_pid, SIGUSR1);
       }
-      kill(client_pid, SIGUSR1);
     }
   }
 }
@@ -176,7 +159,7 @@ int datacenter_init(DataCenter *dc) {
   dc->num_vm_types = 0;
   dc->num_reservations = 0;
 
-  pthread_cond_init(&dc->timeout, NULL);
+  pthread_cond_init(&dc->reached_timeout, NULL);
 
   int init_error = pthread_mutex_init(&dc->lock, NULL);
   if (init_error != 0) {
@@ -209,7 +192,7 @@ void datacenter_destroy(DataCenter *dc) {
   // Set the stop flag under the lock so the waiter sees it consistently.
   pthread_mutex_lock(&dc->lock);
   dc->running = 0;
-  pthread_cond_signal(&dc->timeout);
+  pthread_cond_signal(&dc->reached_timeout);
   pthread_mutex_unlock(&dc->lock);
 
   pthread_join(dc->waiter_tid, NULL);
@@ -221,7 +204,7 @@ void datacenter_destroy(DataCenter *dc) {
     }
   }
   free(dc->servers);
-  pthread_cond_destroy(&dc->timeout);
+  pthread_cond_destroy(&dc->reached_timeout);
   pthread_mutex_destroy(&dc->lock);
 }
 
@@ -344,7 +327,7 @@ int datacenter_execute(DataCenter *dc, const char *reservation_id) {
 
     res->state = RES_STATE_RUNNING;
 
-    pthread_cond_signal(&dc->timeout);
+    pthread_cond_signal(&dc->reached_timeout);
 
     pthread_mutex_unlock(&dc->lock);
 

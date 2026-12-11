@@ -50,6 +50,7 @@ typedef struct Server {
 typedef enum {
     RES_STATE_PENDING,   // Reserved via 'R', waiting for 'A'
     RES_STATE_RUNNING,   // 'A' was called
+    RES_STATE_TERMINATING,  // Timeout exceeded, SIGTERM sent, waiting up to 2s before SIGKILL
     RES_STATE_FINISHED   // All VMs in this reservation have terminated
 } ReservationState;
 
