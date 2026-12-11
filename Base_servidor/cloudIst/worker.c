@@ -266,7 +266,7 @@ void* worker_thread(void* arg) {
         }
 
         // Clean up any PENDING reservations left by this client before closing session
-        datacenter_cleanup_pending_reservations(args->dc, req.client_pid);
+        datacenter_cleanup_pending_reservations(args->dc, req.client_id);
 
         // Close session FIFOs before picking up the next client
         if (close(resp_fd) == -1) {

@@ -82,9 +82,11 @@ int main(int argc, char **argv){
     if (cloudIst_disconnect() != 0)
         ret = 1;
     
-    if (close(input_fd) == -1) {
-        perror("Error closing input file");
-        return 1;
+    if (input_fd != STDIN_FILENO) {
+        if (close(input_fd) == -1) {
+            perror("Error closing input file");
+            return 1;
+        }
     }
 
     return ret;
@@ -104,16 +106,16 @@ void run_commands(int fd) {
         }
 
     while (1) {
-        if (fd == STDIN_FILENO) {
-            printf("> ");
-            fflush(stdout);
-        }
-
         // Signal to kill received
         if (timeout_received == 1) {
             fprintf(stderr, "[TIMEOUT]: vms could not finish within the timeout set\n");
             fflush(stderr);
             break;
+        }
+
+        if (fd == STDIN_FILENO) {
+            printf("> ");
+            fflush(stdout);
         }
 
         ParsedCommand cmd = {0};

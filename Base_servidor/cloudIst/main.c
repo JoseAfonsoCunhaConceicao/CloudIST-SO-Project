@@ -27,6 +27,7 @@ int main(int argc, char **argv){
     // Ignore SIGPIPE so abrupt client disconnects return EPIPE instead of crashing the server
     signal(SIGPIPE, SIG_IGN);
     
+    int dummy_wr_fd = -1;
     
     int buffer_initialized = 0;
     SessionBuffer buffer = {0};
@@ -111,30 +112,18 @@ int main(int argc, char **argv){
         goto cleanup;
     }
 
+    if ((dummy_wr_fd = open(register_fifo_path, O_WRONLY | O_CLOEXEC)) == -1) {
+        perror("open");
+        result = 1;
+        goto cleanup;
+    }
+
     while (1) {
         char msg[1 + 2 * MAX_STRING_SIZE + sizeof(unsigned int) + sizeof(pid_t)];
-        ssize_t read_bytes;
-        if ((read_bytes = read_all(reg_fd, msg, sizeof(msg))) == -1) {
+        if (read_all(reg_fd, msg, sizeof(msg)) != 1) {
             perror("read_all");
             result = 1;
             goto cleanup;
-        }
-
-        // EOF — Client closed the FIFO after sending CONNECT message, must wait for next client
-        if (read_bytes == 0) {
-            if (close(reg_fd) == -1) {
-                perror("close");
-                result = 1;
-                goto cleanup;
-            }
-
-            if ((reg_fd = open(register_fifo_path, O_RDONLY | O_CLOEXEC)) == -1) {
-                perror("open");
-                result = 1;
-                goto cleanup;
-            }
-
-            continue;
         }
 
         if (msg[0] == CONNECT) {
@@ -172,6 +161,13 @@ int main(int argc, char **argv){
         
         if (reg_fd != -1) {
             if (close(reg_fd) == -1) {
+                perror("close");
+                result = 1;
+            }
+        }
+
+        if (dummy_wr_fd != -1) {
+            if (close(dummy_wr_fd) == -1) {
                 perror("close");
                 result = 1;
             }

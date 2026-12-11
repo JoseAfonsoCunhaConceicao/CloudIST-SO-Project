@@ -144,8 +144,8 @@ void datacenter_wait(unsigned int delay_ms);
  * Running reservations are left untouched.
  *
  * @param dc Pointer to a Data Center.
- * @param client_pid Process ID of the client whose pending reservations will be removed.
+ * @param client_id Logical session ID of the client whose pending reservations will be removed.
  */
-void datacenter_cleanup_pending_reservations(DataCenter *dc, pid_t client_pid);
+void datacenter_cleanup_pending_reservations(DataCenter *dc, unsigned int client_id);
 
 #endif // DATACENTER__H

@@ -18,7 +18,7 @@ cloudIST: main.c ../common/constants.h  ../common/common.h parser.o datacenter.o
 	$(CC) $(CFLAGS) -c ${@:.o=.c}
 
 clean:
-	rm -f *.o cloudIST
+	rm -rf *.o cloudIST *.dSYM
 
 format:
 	@which clang-format >/dev/null 2>&1 || echo "Please install clang-format to run this command"

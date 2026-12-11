@@ -4,7 +4,6 @@
 #include <sys/stat.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <stdint.h>
 #include <time.h>
 
 #include "filesystem.h"
@@ -67,7 +66,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
     if (req_pipe_path[0] == '\0' || resp_pipe_path[0] == '\0' || server_pipe_path[0] == '\0')
         return 1;
 
-    if (strlen(req_pipe_path) >= MAX_PIPE_PATH_LENGTH || strlen(resp_pipe_path) >= MAX_PIPE_PATH_LENGTH)
+    if (strlen(req_pipe_path) >= MAX_PIPE_PATH_LENGTH || strlen(resp_pipe_path) >= MAX_PIPE_PATH_LENGTH || strcmp(req_pipe_path, resp_pipe_path) == 0)
         return 1;
 
     unlink(req_pipe_path);
@@ -78,6 +77,7 @@ int cloudIst_connect(char const* req_pipe_path, char const* resp_pipe_path, char
 
     unlink(resp_pipe_path);
     if (mkfifo(resp_pipe_path, 0666) == -1) {
+        unlink(req_pipe_path);
         return 1;
     }
     strncpy(resp_pipe, resp_pipe_path, 39);
