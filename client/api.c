@@ -53,7 +53,7 @@ void print_vm(char * vm_id, char * vm_type_id, size_t server_id, char vm_state) 
  *
  * 1. Creates the client's request and response FIFOs (unlinking any stale ones).
  * 2. Sends a CONNECT request (OP_CODE = 1) to the server's registration FIFO
- *    containing both client FIFO paths (40 bytes each) and the client_id.
+ *    containing both client FIFO paths (40 bytes each), client_id, and client PID.
  * 3. Opens the session FIFOs (response for reading, request for writing) and
  *    reads the server's reply with the DataCenter specifications.
  *
@@ -246,7 +246,7 @@ int cloudIst_define(VMType vm_type) {
 /**
  * Sends a RESERVE request (OP_CODE = 4) to create a VM reservation on the server.
  *
- * Validates the item count, serializes the reservation header and all items
+ * Validates the item count, serializes the reservation header (ID, count, timeout) and items
  * sequentially into a byte buffer, writes it to the request FIFO, and waits
  * for a 1-byte result code on the response FIFO.
  *
@@ -404,7 +404,13 @@ int cloudIst_list_vms() {
     return 0;
 }
 
-
+/**
+ * Dispatches a parsed command either to the remote CloudIST server via the
+ * client API or locally (CMD_WAIT / 'E' runs nanosleep on the client side).
+ *
+ * @param cmd Pointer to the parsed command.
+ * @return 0 to continue processing commands, 1 to stop on invalid/EOC.
+ */
 int send_command(ParsedCommand *cmd) {
 
     switch (cmd->type) {

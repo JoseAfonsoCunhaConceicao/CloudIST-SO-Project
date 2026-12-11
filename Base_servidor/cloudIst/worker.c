@@ -64,7 +64,7 @@ int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, unsigned int client_
 
     // Read all reservation items payload
     char items_req[MAX_RESERVATIONS_ITEMS * (MAX_STRING_SIZE + 2 * sizeof(size_t))];
-    if (read_all(req_fd, items_req, sizeof(items_req)) != 1) {
+    if (read_all(req_fd, items_req, res_req.items_count * (MAX_STRING_SIZE + 2 * sizeof(size_t))) != 1) {
         perror("read_all");
         return 1;
     }
@@ -207,7 +207,8 @@ void* worker_thread(void* arg) {
         if (buffer_pop(args->buffer, &req) != 0) {
             break;
         }
-
+        
+        // Open session FIFOs with O_CLOEXEC to prevent FD leaks into forked VM children
         // Open response pipe first (O_WRONLY) then request pipe (O_RDONLY) to avoid deadlock
         if ((resp_fd = open(req.resp_pipe, O_WRONLY | O_CLOEXEC)) == -1) {
             perror("open");
@@ -240,7 +241,7 @@ void* worker_thread(void* arg) {
         // Session loop: process client commands until DISCONNECT or EOF
         int has_reserved = 0;
         char op_code;
-        while (read(req_fd, &op_code, sizeof(char)) > 0) {
+        while (read_all(req_fd, &op_code, sizeof(char)) == 1) {
             if (op_code == DISCONNECT) {
                 break;
             } else if (op_code == DEFINE) {

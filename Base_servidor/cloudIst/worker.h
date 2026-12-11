@@ -26,14 +26,16 @@ int handle_define(DataCenter* dc, int req_fd, int resp_fd);
 /**
  * Handles a RESERVE request (OP_CODE = 4) from a connected client.
  *
- * Reads the reservation header (ID and item count), then reads each
- * reservation item from the request FIFO, submits the reservation to the
- * DataCenter, and sends a 1-byte status code back on the response FIFO.
+ * Reads the reservation header (ID, items_count, timeout) and item list from
+ * the request FIFO. Enforces the 1-reservation-per-session limit via has_reserved,
+ * tags the reservation with client_id and client_pid, and replies with a 1-byte status.
  *
  * @param dc Pointer to the DataCenter.
  * @param req_fd File descriptor of the client's request FIFO.
  * @param resp_fd File descriptor of the client's response FIFO.
- * @param client_pid Process id of the client that requested this reservation.
+ * @param client_id Logical session ID of the client (reported in LIST).
+ * @param client_pid OS process ID of the client (target for SIGUSR1 on timeout).
+ * @param has_reserved Pointer to session flag tracking if a reservation succeeded.
  * @return 0 on communication success, 1 on read/write error or invalid item count.
  */
 int handle_reserve(DataCenter* dc, int req_fd, int resp_fd, unsigned int client_id, pid_t client_pid, int *has_reserved);
@@ -54,9 +56,9 @@ int handle_exe(DataCenter* dc, int req_fd, int resp_fd);
 /**
  * Handles a LIST request (OP_CODE = 6) from a connected client.
  *
- * Locks the DataCenter, counts all allocated VMs across all servers, sends
- * the header (status 0 + num_vms), and then serializes and sends each VM's
- * metadata to the client's response FIFO.
+ * Takes an in-memory snapshot of all allocated VMs while holding dc->lock,
+ * then releases dc->lock BEFORE calling write_all() so a slow pipe reader
+ * never blocks other threads or the VM waiter.
  *
  * @param dc Pointer to the DataCenter.
  * @param resp_fd File descriptor of the client's response FIFO.

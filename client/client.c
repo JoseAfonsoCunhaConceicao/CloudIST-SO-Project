@@ -65,6 +65,8 @@ int main(int argc, char **argv){
         return 1;
     }
 
+    // Register SIGUSR1 handler WITHOUT SA_RESTART (sa_flags = 0) so blocking
+    // syscalls (nanosleep in 'E' or read on input/FIFO) wake up immediately with EINTR.
     struct sigaction sa = {0};
     sa.sa_flags = 0;
     sa.sa_handler = sig_handler;
@@ -88,6 +90,12 @@ int main(int argc, char **argv){
     return ret;
 }
 
+/**
+ * Reads, parses, and dispatches commands from fd (either .conf file or stdin)
+ * until EOF, 'Q' (EOC), or asynchronous SIGUSR1 timeout notification.
+ *
+ * @param fd Input file descriptor to read commands from.
+ */
 void run_commands(int fd) {
     
     if (fd == STDIN_FILENO) {

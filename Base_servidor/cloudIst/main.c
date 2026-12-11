@@ -15,7 +15,14 @@
 #include "worker.h"
 
 
-
+/**
+ * CloudIST server entry point (Host / Producer thread).
+ *
+ * Validates CLI arguments, initializes the DataCenter and producer-consumer
+ * SessionBuffer, spawns max_clients worker threads, and continuously reads
+ * CONNECT requests from the registration FIFO (reopening on EOF when the
+ * last client writer closes its descriptor).
+ */
 int main(int argc, char **argv){
     // Ignore SIGPIPE so abrupt client disconnects return EPIPE instead of crashing the server
     signal(SIGPIPE, SIG_IGN);
@@ -30,7 +37,7 @@ int main(int argc, char **argv){
     int result = 1;
     if (argc != 8 ) {
         fprintf(stderr, "Usage: %s <servers> <ram> <disk> <cpus> <num_cores> <max_clients> <register_fifo_path>\n", argv[0]);
-        return result;
+        return 1;
     }
     
     size_t servers;
@@ -47,9 +54,10 @@ int main(int argc, char **argv){
     parse_double_arg(argv[4], &cpu) != 0 ||
     parse_size_t_arg(argv[5], &num_cores) != 0 ||
     parse_size_t_arg(argv[6], &max_clients) != 0 ||
-    num_cores == 0 || max_clients == 0) {
+    num_cores == 0 || max_clients == 0 ||
+    servers == 0 || ram == 0 || disk == 0 || cpu <= 0.0) {
         fprintf(stderr, "Invalid command line arguments.\n");
-        return result = 1;
+        return 1;
     }
     
     register_fifo_path = argv[7];
@@ -57,7 +65,7 @@ int main(int argc, char **argv){
     unlink(register_fifo_path);
     if (mkfifo(register_fifo_path, 0666) == -1) {
         perror("mkfifo");
-        return result;
+        return 1;
     }
     
     Resources resources = {
@@ -68,7 +76,8 @@ int main(int argc, char **argv){
 
     DataCenter dc;
     if(datacenter_init(&dc)) {
-        return result;
+        unlink(register_fifo_path);
+        return 1;
     }
     
     if (datacenter_setup(&dc, servers, &resources, num_cores) != 0) {
@@ -78,7 +87,6 @@ int main(int argc, char **argv){
 
     // Initialize producer-consumer SessionBuffer for max_clients
     if (buffer_init(&buffer, max_clients) != 0) {
-        result = 1;
         goto cleanup;
     }
     buffer_initialized = 1;
@@ -96,8 +104,8 @@ int main(int argc, char **argv){
         pthread_create(&workers[client], NULL, worker_thread, &worker_args);
     }
 
-    // Open registration FIFO to listen for incoming client connections
-    if ((reg_fd = open(register_fifo_path, O_RDONLY)) == -1) {
+    // Open registration FIFO to listen for incoming client connections with O_CLOEXEC so forked VM children do not inherit it
+    if ((reg_fd = open(register_fifo_path, O_RDONLY | O_CLOEXEC)) == -1) {
         perror("open");
         result = 1;
         goto cleanup;
@@ -120,7 +128,7 @@ int main(int argc, char **argv){
                 goto cleanup;
             }
 
-            if ((reg_fd = open(register_fifo_path, O_RDONLY)) == -1) {
+            if ((reg_fd = open(register_fifo_path, O_RDONLY | O_CLOEXEC)) == -1) {
                 perror("open");
                 result = 1;
                 goto cleanup;
@@ -137,7 +145,9 @@ int main(int argc, char **argv){
 
             // Extract client FIFO paths, client_id and client_pid from CONNECT request
             memcpy(req.req_pipe, msg + 1, MAX_STRING_SIZE);
+            req.req_pipe[MAX_STRING_SIZE - 1] = '\0';
             memcpy(req.resp_pipe, msg + 1 + MAX_STRING_SIZE, MAX_STRING_SIZE);
+            req.resp_pipe[MAX_STRING_SIZE - 1] = '\0';
             memcpy(&req.client_id, msg + 1 + 2*MAX_STRING_SIZE, sizeof(unsigned int));
             memcpy(&req.client_pid, msg + 1 + 2*MAX_STRING_SIZE + sizeof(unsigned int), sizeof(pid_t));
 
@@ -150,6 +160,8 @@ int main(int argc, char **argv){
     cleanup:
         // Stop the waiter and release Data Center resources on every exit path.
         datacenter_destroy(&dc);
+
+        unlink(register_fifo_path);
     
         // Release worker array and destroy SessionBuffer
         free(workers);
