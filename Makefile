@@ -6,4 +6,4 @@ all:
 
 clean:
 	$(MAKE) -C Base_servidor/cloudIst clean
-	$(MAKE) -C client clean
+	$(MAKE) -C client clean 
