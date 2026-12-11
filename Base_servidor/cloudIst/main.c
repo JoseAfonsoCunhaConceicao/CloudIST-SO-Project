@@ -27,8 +27,6 @@ int main(int argc, char **argv){
     // Ignore SIGPIPE so abrupt client disconnects return EPIPE instead of crashing the server
     signal(SIGPIPE, SIG_IGN);
     
-    int dummy_wr_fd = -1;
-    
     int buffer_initialized = 0;
     SessionBuffer buffer = {0};
     int reg_fd = -1;
@@ -106,13 +104,7 @@ int main(int argc, char **argv){
     }
 
     // Open registration FIFO to listen for incoming client connections with O_CLOEXEC so forked VM children do not inherit it
-    if ((reg_fd = open(register_fifo_path, O_RDONLY | O_CLOEXEC)) == -1) {
-        perror("open");
-        result = 1;
-        goto cleanup;
-    }
-
-    if ((dummy_wr_fd = open(register_fifo_path, O_WRONLY | O_CLOEXEC)) == -1) {
+    if ((reg_fd = open(register_fifo_path, O_RDWR | O_CLOEXEC)) == -1) {
         perror("open");
         result = 1;
         goto cleanup;
@@ -161,13 +153,6 @@ int main(int argc, char **argv){
         
         if (reg_fd != -1) {
             if (close(reg_fd) == -1) {
-                perror("close");
-                result = 1;
-            }
-        }
-
-        if (dummy_wr_fd != -1) {
-            if (close(dummy_wr_fd) == -1) {
                 perror("close");
                 result = 1;
             }
