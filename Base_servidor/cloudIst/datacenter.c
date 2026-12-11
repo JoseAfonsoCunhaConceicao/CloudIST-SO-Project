@@ -208,16 +208,6 @@ void datacenter_destroy(DataCenter *dc) {
   pthread_mutex_destroy(&dc->lock);
 }
 
-
-struct config_queue {
-    DataCenter * dc;
-    const char * input_dir;
-    struct dirent ** entries;
-    int num_entries;
-    int next;
-    pthread_mutex_t lock;
-};
-
 int datacenter_setup(DataCenter* dc, size_t num_servers, Resources* resources, size_t local_cores) {
   if (num_servers == 0 || resources->ram == 0 || resources->disk == 0 || resources->cpu <= 0.0) {
     fprintf(stderr, "Invalid configuration values.\n");

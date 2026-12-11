@@ -39,13 +39,6 @@ static int reservation_exists(DataCenter *dc, const char* reservation_id){
 	return 0;
 }
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdbool.h>
-#include <pthread.h>
-#include <math.h>
-
 int reservation_validate(DataCenter *dc, Reservation *reservation) {
 	pthread_mutex_lock(&dc->lock);
 
@@ -506,6 +499,7 @@ const char *res_state_to_string(ReservationState state) {
     switch (state) {
 			case RES_STATE_PENDING:  return "PENDING";
 			case RES_STATE_RUNNING:  return "RUNNING";
+			case RES_STATE_TERMINATING: return "TERMINATING";
 			case RES_STATE_FINISHED: return "FINISHED";
 			default:                 return "UNKNOWN";
     }
